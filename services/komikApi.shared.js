@@ -511,18 +511,34 @@ export function createKomikProvider({ fetchShinigami, fetchKomiku, cache }) {
       if (cachedSearch) return cachedSearch;
 
       return withSingleflight(searchCacheKey, async () => {
-        const [shinigamiRes, komikuJson] = await Promise.all([
-          fetchAPI(
-            `${SHINIGAMI_ENDPOINTS.SEARCH}${encodeURIComponent(
-              cleanKeyword,
-            )}?page=${page}`,
-            1800,
-          ),
+        // Halaman 1 tanpa ?page=1 agar sesuai endpoint resmi & kena cache Cloudflare
+        const shinigamiUrl =
+          page > 1
+            ? `${SHINIGAMI_ENDPOINTS.SEARCH}${encodeURIComponent(cleanKeyword)}?page=${page}`
+            : `${SHINIGAMI_ENDPOINTS.SEARCH}${encodeURIComponent(cleanKeyword)}`;
+
+        const [shinigamiSettled, komikuSettled] = await Promise.allSettled([
+          fetchAPI(shinigamiUrl, 1800),
           fetchKomikuAPI(
             `${KOMIKU_ENDPOINTS.SEARCH}${encodeURIComponent(cleanKeyword)}`,
             1800,
-          ).catch(() => null),
+          ),
         ]);
+
+        // Hanya lempar error jika KEDUA sumber (Shinigami & Komiku) sama-sama gagal
+        if (
+          shinigamiSettled.status === "rejected" &&
+          komikuSettled.status === "rejected"
+        ) {
+          throw shinigamiSettled.reason;
+        }
+
+        const shinigamiRes =
+          shinigamiSettled.status === "fulfilled"
+            ? shinigamiSettled.value
+            : null;
+        const komikuJson =
+          komikuSettled.status === "fulfilled" ? komikuSettled.value : null;
 
         const shinigamiList = shinigamiRes?.data || shinigamiRes || [];
         const pagination = shinigamiRes?.pagination || null;

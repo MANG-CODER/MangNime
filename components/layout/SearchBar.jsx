@@ -175,11 +175,13 @@ export default function SearchBar() {
                 const href = isAnime ? item.slugHref : `/komik/${item.slug}`;
                 const title = item.title;
                 const image =
-                  item.cover ||
-                  item.poster ||
-                  item.image ||
-                  item.coverImage ||
-                  "https://placehold.co/100x140/211B24/F4B8C6?text=Image";
+                item.cover ||
+                item.poster ||
+                item.image ||
+                item.thumb ||
+                item.thumbnail ||
+                item.coverImage ||
+                "https://placehold.co/100x140/211B24/F4B8C6?text=Image";
                 const subText = isAnime
                   ? item.type || item.status || "Anime"
                   : item.type || item.format || "Komik";
@@ -191,7 +193,7 @@ export default function SearchBar() {
                     onClick={clearAndClose}
                     className="flex gap-3.5 px-4 py-2.5 hover:bg-[#F4B8C6]/[0.08] transition-colors items-center group border-b border-[#F4B8C6]/10 last:border-0"
                   >
-                    <div className="w-11 h-15 relative rounded-xl bg-[#161218] border border-[#F4B8C6]/20 flex-shrink-0 overflow-hidden group-hover:border-[#F4B8C6] transition-colors">
+                    <div className="w-11 h-[60px] relative rounded-xl bg-[#161218] border border-[#F4B8C6]/20 flex-shrink-0 overflow-hidden group-hover:border-[#F4B8C6] transition-colors">
                       <Image
                         src={image}
                         alt={title}
