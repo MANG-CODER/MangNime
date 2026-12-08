@@ -4,12 +4,12 @@
 import { proxyImage } from "@/utils/shinigamiProxy";
 
 const ENV_URL =
-  process.env.NEXT_PUBLIC_API_URL || "https://www.sankavollerei.web.id/comic";
+  process.env.NEXT_PUBLIC_API_URL || " ";
 let FIXED_URL = ENV_URL;
-if (FIXED_URL.includes("https://sankavollerei")) {
+if (FIXED_URL.includes(" ")) {
   FIXED_URL = FIXED_URL.replace(
-    "https://sankavollerei",
-    "https://www.sankavollerei",
+    " ",
+    " ",
   );
 }
 
