@@ -1131,8 +1131,10 @@ export default function Navbar() {
 
               {/* SHARED-MORPH POPOVER STAGE (Meluncur & merubah ukuran mulus antara Anime <-> Komik) */}
               <div
-                onMouseEnter={cancelCloseMenu}
-                onMouseLeave={scheduleCloseMenu}
+                aria-hidden={!openMenu}
+                inert={!openMenu}
+                onMouseEnter={openMenu ? cancelCloseMenu : undefined}
+                onMouseLeave={openMenu ? scheduleCloseMenu : undefined}
                 className={`absolute top-full left-0 pt-3 z-50 ${
                   openMenu ? "pointer-events-auto" : "pointer-events-none"
                 }`}
@@ -1155,7 +1157,11 @@ export default function Navbar() {
                     style={{ width: `${ANIME_PANEL_WIDTH}px` }}
                     className={`absolute top-0 left-0 p-3.5 space-y-2.5 transition-[opacity,transform,filter] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                       displayMenu === "anime"
-                        ? "opacity-100 translate-x-0 blur-0 pointer-events-auto"
+                        ? `opacity-100 translate-x-0 blur-0 ${
+                            openMenu
+                              ? "pointer-events-auto"
+                              : "pointer-events-none"
+                          }`
                         : "opacity-0 -translate-x-5 blur-[4px] pointer-events-none"
                     }`}
                   >
@@ -1231,7 +1237,11 @@ export default function Navbar() {
                     style={{ width: `${KOMIK_PANEL_WIDTH}px` }}
                     className={`absolute top-0 left-0 p-3.5 space-y-2.5 transition-[opacity,transform,filter] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                       displayMenu === "komik"
-                        ? "opacity-100 translate-x-0 blur-0 pointer-events-auto"
+                        ? `opacity-100 translate-x-0 blur-0 ${
+                            openMenu
+                              ? "pointer-events-auto"
+                              : "pointer-events-none"
+                          }`
                         : "opacity-0 translate-x-5 blur-[4px] pointer-events-none"
                     }`}
                   >
