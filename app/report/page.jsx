@@ -1,177 +1,325 @@
+"use client";
+
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 
-export const metadata = {
-  title: "Lapor Link Rusak - MangNime",
-  description:
-    "Temukan link atau video yang rusak? Laporkan ke tim MangNime agar segera diperbaiki.",
-};
+// Hanya dipakai di mailto: & Gmail compose (tidak ditampilkan di UI)
+const REPORT_EMAIL =
+  process.env.NEXT_PUBLIC_REPORT_EMAIL || "pani131335@gmail.com";
 
-export default function LaporPage() {
-  const emailSubject = encodeURIComponent("[LAPORAN] Link Rusak - MangNime");
-  const emailBody = encodeURIComponent(
-    `Halo Tim MangNime,
+const TEMPLATES = [
+  {
+    id: "broken-video",
+    label: "Link Video Rusak",
+    subjectPrefix: "Laporan Video / Server Rusak",
+    urlPlaceholder: "Contoh: One Piece Episode 1120 atau link episodenya",
+    detailPlaceholder:
+      "Contoh: Server Vidhide 720p tidak mau diputar / layar hitam",
+    buildBody: ({ target, detail, extra }) =>
+      [
+        "Halo Tim MangNime,",
+        "",
+        "Saya ingin melaporkan episode anime yang bermasalah:",
+        `• Judul / Episode : ${target || "[isi judul & nomor episode]"}`,
+        `• Server / Reso   : ${extra || "[misal: Vidhide 720p / semua server]"}`,
+        `• Kendala         : ${detail || "[jelaskan error yang muncul]"}`,
+        "",
+        "Terima kasih.",
+      ].join("\n"),
+    extraLabel: "Server / Resolusi (Opsional)",
+    extraPlaceholder: "Misal: Vidhide 720p, Ondesuhd, atau semua server",
+  },
+  {
+    id: "broken-comic",
+    label: "Gambar Komik Rusak",
+    subjectPrefix: "Laporan Chapter Komik Bermasalah",
+    urlPlaceholder: "Contoh: Demonic Emperor Chapter 948 atau link chapternya",
+    detailPlaceholder:
+      "Contoh: Gambar halaman 4 sampai 7 gagal dimuat / kosong",
+    buildBody: ({ target, detail, extra }) =>
+      [
+        "Halo Tim MangNime,",
+        "",
+        "Saya ingin melaporkan chapter komik yang bermasalah:",
+        `• Judul / Chapter : ${target || "[isi judul & nomor chapter]"}`,
+        `• Halaman / Bagian: ${extra || "[misal: halaman 3-5 / semua halaman]"}`,
+        `• Kendala         : ${detail || "[gambar kosong, patah, atau urutan salah]"}`,
+        "",
+        "Terima kasih.",
+      ].join("\n"),
+    extraLabel: "Nomor Halaman (Opsional)",
+    extraPlaceholder: "Misal: Halaman 3-5 atau seluruh chapter",
+  },
+  {
+    id: "bug",
+    label: "Bug Tampilan",
+    subjectPrefix: "Laporan Bug Situs",
+    urlPlaceholder: "Contoh: Halaman /schedule atau /profile",
+    detailPlaceholder:
+      "Contoh: Tombol tidak merespons saat diklik di mode gelap",
+    buildBody: ({ target, detail, extra }) =>
+      [
+        "Halo Tim MangNime,",
+        "",
+        "Saya menemukan bug tampilan / fungsi di MangNime:",
+        `• Lokasi Halaman  : ${target || "[isi halaman tempat bug muncul]"}`,
+        `• Perangkat       : ${extra || "[misal: HP Android / iPhone / Chrome PC]"}`,
+        `• Detail Bug      : ${detail || "[jelaskan langkah sampai bug muncul]"}`,
+        "",
+        "Terima kasih.",
+      ].join("\n"),
+    extraLabel: "Perangkat & Browser (Opsional)",
+    extraPlaceholder: "Misal: iPhone Safari, Android Chrome, atau Desktop",
+  },
+  {
+    id: "dmca",
+    label: "Hak Cipta (DMCA)",
+    subjectPrefix: "Permintaan Penghapusan DMCA",
+    urlPlaceholder: "Tautan halaman MangNime yang dimaksud",
+    detailPlaceholder:
+      "Jelaskan karya berhak cipta beserta bukti/tautan kepemilikan resmi",
+    buildBody: ({ target, detail, extra }) =>
+      [
+        "Halo Tim MangNime,",
+        "",
+        "Saya mengajukan permintaan penghapusan tautan terkait hak cipta (DMCA):",
+        `• Tautan Terkait  : ${target || "[tempel URL halaman di MangNime]"}`,
+        `• Pemilik / Pihak : ${extra || "[nama pemegang hak cipta / perwakilan]"}`,
+        `• Keterangan      : ${detail || "[sertakan detail karya & bukti kepemilikan]"}`,
+        "",
+        "Terima kasih atas kerja samanya.",
+      ].join("\n"),
+    extraLabel: "Nama Pemegang Hak / Instansi",
+    extraPlaceholder: "Nama kreator, studio, atau perwakilan resmi",
+  },
+  {
+    id: "suggestion",
+    label: "Saran",
+    subjectPrefix: "Saran untuk MangNime",
+    urlPlaceholder: "Topik / bagian fitur (opsional)",
+    detailPlaceholder: "Tulis masukan atau fitur yang kamu harapkan",
+    buildBody: ({ target, detail }) =>
+      [
+        "Halo Tim MangNime,",
+        "",
+        "Saya punya masukan untuk MangNime:",
+        target ? `• Bagian / Fitur  : ${target}` : null,
+        `• Masukan         : ${detail || "[tulis saran kamu di sini]"}`,
+        "",
+        "Terima kasih.",
+      ]
+        .filter((line) => line !== null)
+        .join("\n"),
+    extraLabel: "",
+    extraPlaceholder: "",
+  },
+];
 
-Saya ingin melaporkan link/video yang tidak bisa diputar. Berikut detailnya:
+function ReportTemplateInner() {
+  const searchParams = useSearchParams();
+  const initialCat = searchParams.get("category") || "broken-video";
+  const initialUrl = searchParams.get("url") || "";
 
-━━━━━━━━━━━━━━━━━━━━━━━━
-DETAIL LAPORAN
-━━━━━━━━━━━━━━━━━━━━━━━━
-
-Judul Anime/Komik  : [isi judul]
-Episode/Chapter    : [isi nomor episode atau chapter]
-URL Halaman        : [tempel link halaman yang bermasalah]
-Jenis Masalah      : [Video tidak muncul / Server error / Gambar rusak / Lainnya]
-
-Keterangan Tambahan:
-[Ceritakan lebih detail masalah yang kamu temukan]
-
-━━━━━━━━━━━━━━━━━━━━━━━━
-
-Terima kasih sudah membantu MangNime menjadi lebih baik!`,
+  const [categoryId, setCategoryId] = useState(
+    TEMPLATES.some((t) => t.id === initialCat) ? initialCat : "broken-video",
   );
+  const [target, setTarget] = useState(initialUrl);
+  const [extra, setExtra] = useState("");
+  const [detail, setDetail] = useState("");
+  const [copied, setCopied] = useState(false);
 
-  const mailtoLink = `mailto:pani131335@gmail.com?subject=${emailSubject}&body=${emailBody}`;
+  useEffect(() => {
+    document.title = "Lapor Masalah - MangNime";
+  }, []);
 
-  const steps = [
-    {
-      step: "01",
-      title: "Catat halaman yang bermasalah",
-      desc: "Salin URL halaman anime atau chapter komik yang bermasalah dari address bar browser kamu.",
-    },
-    {
-      step: "02",
-      title: "Lengkapi template laporan",
-      desc: "Klik tombol Kirim Laporan di bawah. Template otomatis terisi, kamu cukup melengkapi judul dan kendalanya.",
-    },
-    {
-      step: "03",
-      title: "Kirim ke email tim MangNime",
-      desc: "Setelah terkirim, tim kami akan segera memeriksa dan memperbarui server terkait.",
-    },
-  ];
+  const tpl = TEMPLATES.find((t) => t.id === categoryId) || TEMPLATES[0];
+
+  const subject = `[MangNime] ${tpl.subjectPrefix}${
+    target.trim() ? ` — ${target.trim().slice(0, 50)}` : ""
+  }`;
+
+  const body = tpl.buildBody({
+    target: target.trim(),
+    detail: detail.trim(),
+    extra: extra.trim(),
+  });
+
+  const mailtoUrl = `mailto:${encodeURIComponent(REPORT_EMAIL)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  const gmailWebUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(REPORT_EMAIL)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(`Subjek: ${subject}\n\n${body}`);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {}
+  };
 
   return (
-    <div className="min-h-screen bg-[#161218] pb-20 pt-8 animate-fade-in relative overflow-hidden">
-      <div className="container mx-auto px-4 md:px-8 max-w-[820px] relative z-10 space-y-8">
-        {/* Header */}
-        <div className="text-center space-y-2">
-          <div className="w-14 h-14 rounded-2xl bg-[#211B24] border border-[#F4B8C6]/30 flex items-center justify-center mx-auto mb-3 text-[#F4B8C6]">
-            <svg
-              className="w-7 h-7"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
+    <div className="container mx-auto max-w-3xl px-4 md:px-6 pt-6 pb-20 space-y-8 animate-fade-in">
+      {/* Header bersih tanpa menampilkan alamat email */}
+      <header className="pb-6 border-b border-subtle space-y-2">
+        <span className="font-mono text-[10px] font-bold uppercase tracking-[0.18em] text-accent block">
+          Template Laporan
+        </span>
+        <h1 className="text-3xl md:text-5xl font-extrabold text-ink tracking-tight leading-[1.1]">
+          Lapor{" "}
+          <span className="font-serif italic font-normal text-accent">
+            Masalah
+          </span>
+        </h1>
+        <p className="text-xs sm:text-sm text-muted leading-relaxed">
+          Pilih jenis kendala lalu lengkapi seperlunya—template email di bawah
+          otomatis siap dikirim lewat aplikasi email kamu.
+        </p>
+      </header>
+
+      {/* Pilih Jenis Template */}
+      <div className="flex overflow-x-auto no-scrollbar gap-2 pb-1">
+        {TEMPLATES.map((item) => {
+          const active = item.id === categoryId;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                setCategoryId(item.id);
+                setExtra("");
+              }}
+              className={`shrink-0 px-4 py-2 rounded-full text-xs font-bold border transition-all active:scale-95 ${
+                active
+                  ? "bg-accent border-accent text-accent-ink shadow-vogue-blush"
+                  : "bg-surface border-subtle text-muted hover:text-ink hover:border-strong"
+              }`}
             >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth="2"
-                d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
-              />
-            </svg>
-          </div>
-          <h1 className="text-3xl md:text-5xl font-extrabold text-[#FDF6F7]">
-            Lapor{" "}
-            <span className="font-serif italic font-normal text-[#F4B8C6]">
-              Link Rusak
-            </span>
-          </h1>
-          <p className="text-[#AD9CA6] text-xs md:text-sm max-w-lg mx-auto">
-            Menemukan video yang tidak bisa diputar atau gambar komik yang gagal
-            dimuat? Bantu kami memperbaikinya.
-          </p>
+              {item.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Isi Cepat (opsional — langsung mengisi template di bawahnya secara live) */}
+      <section className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className={tpl.extraLabel ? "" : "sm:col-span-2"}>
+          <label
+            htmlFor="tpl-target"
+            className="font-mono text-[10px] font-bold uppercase tracking-wider text-muted pl-1 mb-1.5 block"
+          >
+            Judul / Tautan
+          </label>
+          <input
+            id="tpl-target"
+            type="text"
+            value={target}
+            onChange={(e) => setTarget(e.target.value)}
+            placeholder={tpl.urlPlaceholder}
+            className="w-full px-4 py-2.5 rounded-2xl bg-surface border border-subtle focus:border-strong text-xs sm:text-sm text-ink placeholder:text-muted outline-none transition-colors"
+          />
         </div>
 
-        {/* Konten Utama */}
-        <div className="bg-[#211B24]/90 border border-[#F4B8C6]/20 rounded-[32px] p-6 md:p-10 shadow-vogue-card space-y-8">
+        {tpl.extraLabel && (
           <div>
-            <h2 className="text-lg md:text-xl font-extrabold text-[#FDF6F7] mb-5">
-              Langkah Pelaporan
-            </h2>
-            <div className="space-y-3.5">
-              {steps.map((item) => (
-                <div
-                  key={item.step}
-                  className="flex gap-4 p-4 bg-[#161218] rounded-2xl border border-[#F4B8C6]/15"
-                >
-                  <div className="w-10 h-10 rounded-xl bg-[#F4B8C6]/15 border border-[#F4B8C6]/35 flex items-center justify-center text-[#F4B8C6] font-serif italic font-bold text-sm shrink-0">
-                    {item.step}
-                  </div>
-                  <div>
-                    <h4 className="text-[#FDF6F7] font-bold text-sm mb-0.5">
-                      {item.title}
-                    </h4>
-                    <p className="text-[#AD9CA6] text-xs md:text-sm leading-relaxed">
-                      {item.desc}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Template Laporan */}
-          <div>
-            <h2 className="text-lg md:text-xl font-extrabold text-[#FDF6F7] mb-3">
-              Pratinjau Template Email
-            </h2>
-            <div className="bg-[#161218] border border-[#F4B8C6]/20 rounded-2xl p-5 font-mono text-xs md:text-sm text-[#FDF6F7]/85 leading-relaxed whitespace-pre-wrap">
-              {`Judul Anime/Komik  : [isi judul]
-Episode/Chapter    : [isi nomor episode atau chapter]
-URL Halaman        : [tempel link halaman yang bermasalah]
-Jenis Masalah      : [Video tidak muncul / Server error / Gambar rusak]
-
-Keterangan Tambahan:
-[Ceritakan lebih detail masalah yang kamu temukan]`}
-            </div>
-          </div>
-
-          {/* Tombol Kirim */}
-          <div className="pt-2">
-            <a
-              href={mailtoLink}
-              className="w-full flex items-center justify-center gap-2.5 py-4 bg-[#F4B8C6] hover:bg-[#f8c7d3] text-[#161218] font-extrabold rounded-full shadow-vogue-blush active:scale-98 transition-all text-xs md:text-sm"
+            <label
+              htmlFor="tpl-extra"
+              className="font-mono text-[10px] font-bold uppercase tracking-wider text-muted pl-1 mb-1.5 block"
             >
-              <svg
-                className="w-4 h-4"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-                strokeWidth={2.2}
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"
-                />
-              </svg>
-              Kirim Laporan via Email
-            </a>
-            <p className="text-center text-[11px] text-[#AD9CA6] mt-3">
-              Otomatis membuka aplikasi email menuju{" "}
-              <span className="text-[#F4B8C6] font-bold">
-                pani131335@gmail.com
-              </span>
+              {tpl.extraLabel}
+            </label>
+            <input
+              id="tpl-extra"
+              type="text"
+              value={extra}
+              onChange={(e) => setExtra(e.target.value)}
+              placeholder={tpl.extraPlaceholder}
+              className="w-full px-4 py-2.5 rounded-2xl bg-surface border border-subtle focus:border-strong text-xs sm:text-sm text-ink placeholder:text-muted outline-none transition-colors"
+            />
+          </div>
+        )}
+
+        <div className="sm:col-span-2">
+          <label
+            htmlFor="tpl-detail"
+            className="font-mono text-[10px] font-bold uppercase tracking-wider text-muted pl-1 mb-1.5 block"
+          >
+            Detail Kendala
+          </label>
+          <textarea
+            id="tpl-detail"
+            rows={3}
+            value={detail}
+            onChange={(e) => setDetail(e.target.value)}
+            placeholder={tpl.detailPlaceholder}
+            className="w-full px-4 py-2.5 rounded-2xl bg-surface border border-subtle focus:border-strong text-xs sm:text-sm text-ink placeholder:text-muted outline-none resize-y transition-colors"
+          />
+        </div>
+      </section>
+
+      {/* Live Email Template Preview (inti halaman) */}
+      <section className="rounded-3xl bg-surface/95 border border-subtle overflow-hidden shadow-gfx-sm">
+        <div className="px-5 py-3.5 border-b border-subtle bg-canvas/55 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <span className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-accent block">
+              Pratinjau Template Email
+            </span>
+            <p className="text-xs font-bold text-ink truncate mt-0.5">
+              {subject}
             </p>
           </div>
+          <button
+            type="button"
+            onClick={handleCopy}
+            className="px-3.5 py-1.5 rounded-full bg-surface hover:bg-tint border border-subtle text-[11px] font-bold text-ink hover:text-accent shrink-0 transition-colors active:scale-95"
+          >
+            {copied ? "Tersalin" : "Salin Teks"}
+          </button>
         </div>
 
-        {/* Navigasi */}
-        <div className="flex flex-wrap items-center justify-center gap-3.5">
+        <pre className="p-5 font-mono text-[11.5px] sm:text-xs text-ink/90 whitespace-pre-wrap break-words leading-relaxed">
+          {body}
+        </pre>
+
+        {/* Action Bar langsung ke mailto: */}
+        <div className="px-5 py-4 border-t border-subtle bg-canvas/40 flex flex-wrap items-center justify-between gap-2.5">
           <Link
-            href="/about"
-            className="px-6 py-2.5 bg-[#211B24] border border-[#F4B8C6]/20 rounded-full text-[#AD9CA6] hover:text-[#FDF6F7] font-bold text-xs transition-all"
+            href="/guide"
+            className="text-xs font-bold text-muted hover:text-accent transition-colors"
           >
-            Tentang Kami
+            Cek Panduan dulu &rarr;
           </Link>
-          <Link
-            href="/"
-            className="px-6 py-2.5 bg-[#F4B8C6] text-[#161218] rounded-full font-extrabold text-xs shadow-vogue-blush transition-all"
-          >
-            Kembali ke Beranda
-          </Link>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={gmailWebUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-4 py-2.5 rounded-full bg-surface hover:bg-tint border border-strong/70 text-ink text-xs font-bold transition-colors"
+            >
+              Gmail Web &#8599;
+            </a>
+            <a
+              href={mailtoUrl}
+              className="px-6 py-2.5 rounded-full bg-accent hover:opacity-90 text-accent-ink text-xs font-bold shadow-vogue-blush active:scale-95 transition-all"
+            >
+              Kirim via Email
+            </a>
+          </div>
         </div>
-      </div>
+      </section>
     </div>
+  );
+}
+
+export default function ReportPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="container mx-auto max-w-3xl px-4 md:px-6 pt-6 pb-20">
+          <div className="h-[420px] rounded-3xl bg-surface border border-subtle animate-pulse" />
+        </div>
+      }
+    >
+      <ReportTemplateInner />
+    </Suspense>
   );
 }

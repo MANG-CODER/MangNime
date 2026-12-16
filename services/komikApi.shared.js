@@ -1,41 +1,18 @@
-// Logika provider komik (normalisasi + assemble data), tanpa urusan fetch.
-// Fetcher & cache disuntik lewat createKomikProvider(), jadi file yang sama
-// bisa dipakai versi server (komikApi.js) dan versi browser (komikApi.client.js).
+// Provider Komik (Shinigami via Narz API + Cloudflare Worker).
 import { proxyImage } from "@/utils/shinigamiProxy";
+import { NARZ_COMIC_BASE } from "./core/narzConfig";
+import { getTTLSeconds } from "./core/ttl";
 
-const ENV_URL =
-  process.env.NEXT_PUBLIC_API_URL || " ";
-let FIXED_URL = ENV_URL;
-if (FIXED_URL.includes(" ")) {
-  FIXED_URL = FIXED_URL.replace(
-    " ",
-    " ",
-  );
-}
+export const NARZ_COMIC_URL = NARZ_COMIC_BASE;
 
-export const SHINIGAMI_BASE_URL = FIXED_URL.includes("shinigami")
-  ? FIXED_URL
-  : `${FIXED_URL}/shinigami`;
-export const KOMIKU_BASE_URL = FIXED_URL.includes("shinigami")
-  ? FIXED_URL.replace("/shinigami", "")
-  : FIXED_URL;
-
-export const SHINIGAMI_ENDPOINTS = {
-  HOME: "/home",
-  LATEST: "/latest",
-  POPULAR: "/popular",
-  SEARCH: "/search/",
-  DETAIL: "/detail/",
-  CHAPTERS: "/chapters/",
-  READ: "/read/",
+export const COMIC_ENDPOINTS = {
+  LIST: "/list",
+  SEARCH: "/search",
+  TOP: "/top",
+  RECOMMENDATIONS: "/recommendations",
   GENRES: "/genres",
-  ADVANCED_SEARCH: "/advanced-search",
-};
-
-export const KOMIKU_ENDPOINTS = {
-  SEARCH: "/search?q=",
-  DETAIL: "/comic/",
-  CHAPTER: "/chapter/",
+  COMICS: "/comics/",
+  CHAPTERS: "/chapters/",
 };
 
 const UUID_REGEX =
@@ -49,103 +26,37 @@ function toSlug(title) {
     .replace(/(^-|-$)/g, "");
 }
 
-// Helper format item chapter Shinigami (dipakai di getDetail & getChaptersPage)
-function formatShinigamiChapter(ch) {
-  const uuid = ch.chapter_id || ch.id;
-  const chNum = ch.chapter_number;
+function formatChapterItem(ch) {
+  const uuid = ch.id || ch.chapterId || ch.slug;
+  const chNum = ch.number ?? ch.chapterNumber ?? "";
   return {
     chapterId: uuid,
-    title: ch.chapter_title
-      ? `Chapter ${chNum}: ${ch.chapter_title}`
-      : `Chapter ${chNum}`,
+    title: ch.title || `Chapter ${chNum}`,
     slug: `chapter-${chNum}-${uuid}`,
     chapterNumber: chNum,
     views: ch.views || 0,
-    createdAt: ch.release_date || ch.updated_at || "",
+    createdAt: ch.date || ch.release_date || "",
   };
 }
 
-function normalizeKomikuSearch(item) {
-  return {
-    title: item.title,
-    slug: `komikudetail-${item.slug}`,
-    image: proxyImage(item.thumbnail),
-    chapter: item.description || "",
-    score: "",
-    type: item.type || "Manga",
-    source: "komiku",
-  };
-}
-
-function normalizeKomikuDetail(raw) {
-  const chapters = (raw.chapters || []).map((ch) => {
-    const chNumMatch = ch.chapter.match(/([0-9.]+)/);
-    const chNum = chNumMatch ? chNumMatch[1] : ch.chapter;
-    return {
-      chapterId: ch.slug,
-      title: ch.chapter,
-      slug: ch.slug,
-      chapterNumber: chNum,
-      createdAt: ch.date || "",
-    };
-  });
+function normalizeListPagination(rawPag, fallbackPage = 1) {
+  if (!rawPag) return null;
+  const currentPage = Number(rawPag.page ?? rawPag.currentPage ?? fallbackPage);
+  const hasPrevPage = Boolean(rawPag.hasPrev ?? currentPage > 1);
+  const hasNextPage = Boolean(rawPag.hasNext);
 
   return {
-    title: raw.title,
-    slug: `komikudetail-${raw.slug}`,
-    mangaId: `komikudetail-${raw.slug}`,
-    image: proxyImage(raw.image),
-    synopsis: raw.synopsis || raw.synopsis_full || "Tidak ada sinopsis.",
-    genres: raw.genres?.map((g) => g.name) || [],
-    author: raw.metadata?.author || "-",
-    artist: "-",
-    status: raw.metadata?.status || "Unknown",
-    score: "",
-    type: raw.metadata?.type || "Manga",
-    source: "komiku",
-    chapters,
-    chaptersPagination: {
-      currentPage: 1,
-      totalPages: 1,
-      totalRecord: chapters.length,
-      pageSize: chapters.length,
-    },
+    currentPage,
+    // Narz /comic/list tidak mengirim totalPages -> set 1 agar Pagination.jsx tampil "Halaman X"
+    totalPages: 1,
+    hasPrevPage,
+    hasNextPage,
+    prevPage: hasPrevPage ? currentPage - 1 : null,
+    nextPage: hasNextPage ? currentPage + 1 : null,
   };
 }
 
-function cleanChapterSlug(val) {
-  if (!val || typeof val !== "string") return null;
-  if (val === "false" || val === "null") return null;
-  const parts = val.split("/").filter(Boolean);
-  return parts[parts.length - 1] || null;
-}
-
-function normalizeKomikuChapter(raw) {
-  const imagesList =
-    raw.imagesproxy && raw.imagesproxy.length > 0
-      ? raw.imagesproxy
-      : raw.images || [];
-  const prevRaw =
-    raw.navigation?.previousChapter ||
-    raw.navigation?.prev_chapter ||
-    raw.prev_chapter ||
-    null;
-  const nextRaw =
-    raw.navigation?.nextChapter ||
-    raw.navigation?.next_chapter ||
-    raw.next_chapter ||
-    null;
-
-  return {
-    chapterTitle: raw.chapter_title || raw.manga_title || "Chapter",
-    createdAt: "",
-    images: imagesList,
-    prevChapterSlug: cleanChapterSlug(prevRaw),
-    nextChapterSlug: cleanChapterSlug(nextRaw),
-  };
-}
-
-export function createKomikProvider({ fetchShinigami, fetchKomiku, cache }) {
+export function createKomikProvider({ fetchComic, cache }) {
   const {
     getCache,
     setCache,
@@ -153,29 +64,39 @@ export function createKomikProvider({ fetchShinigami, fetchKomiku, cache }) {
     registerMangaSlug,
     getMangaUuid,
   } = cache;
+
+  const ttlFor = (endpoint) => getTTLSeconds(`${NARZ_COMIC_URL}${endpoint}`);
   const fetchAPI = (endpoint, ttlSeconds) =>
-    fetchShinigami(endpoint, ttlSeconds);
-  const fetchKomikuAPI = (endpoint, ttlSeconds = 3600) =>
-    fetchKomiku(endpoint, ttlSeconds);
+    fetchComic(endpoint, ttlSeconds ?? ttlFor(endpoint));
 
   function extractAndRegisterSlug(item) {
-    const slug = item.slug || toSlug(item.title) || item.manga_id || "";
-    if (item.manga_id) {
-      registerMangaSlug(slug, item.manga_id);
-      if (item.title) registerMangaSlug(toSlug(item.title), item.manga_id);
+    const uuid = item.id || item.manga_id || "";
+    const readableSlug = toSlug(item.title) || item.slug || uuid;
+    if (uuid) {
+      registerMangaSlug(readableSlug, uuid);
+      if (item.slug && item.slug !== readableSlug) {
+        registerMangaSlug(item.slug, uuid);
+      }
     }
-    return slug;
+    return readableSlug;
   }
 
-  function formatShinigamiCard(item) {
+  function formatComicCard(item) {
+    const uuid = item.id || item.manga_id || "";
+    const rawCover =
+      item.coverProxy || item.poster || item.cover || item.image || "";
+
     return {
-      title: item.title,
+      title: item.title || "Tanpa Judul",
       slug: extractAndRegisterSlug(item),
-      mangaId: item.manga_id,
-      image: proxyImage(item.cover_portrait || item.cover || item.thumbnail),
-      chapter: item.chapter || item.latest_chapter || "",
+      mangaId: uuid,
+      image: proxyImage(rawCover),
+      chapter:
+        item.chapter ||
+        (item.chapterNumber != null ? `Ch. ${item.chapterNumber}` : ""),
       score: item.rating || item.score || "",
-      type: item.format || item.type || "Manhwa",
+      type: item.type || item.format || "Manhwa",
+      status: item.status || "",
       source: "shinigami",
     };
   }
@@ -190,100 +111,81 @@ export function createKomikProvider({ fetchShinigami, fetchKomiku, cache }) {
     const keyword = slugOrId.replace(/-/g, " ");
     try {
       const searchRes = await fetchAPI(
-        `${SHINIGAMI_ENDPOINTS.SEARCH}${encodeURIComponent(keyword)}`,
-        7 * 24 * 3600,
+        `${COMIC_ENDPOINTS.SEARCH}?q=${encodeURIComponent(keyword)}&limit=10`,
       );
-      const items = searchRes?.data || searchRes || [];
+      const items = searchRes?.data?.items || [];
       if (Array.isArray(items) && items.length > 0) {
         items.forEach((it) => extractAndRegisterSlug(it));
-
         const matched =
           items.find(
             (item) =>
+              item.id === slugOrId ||
               item.slug === slugOrId ||
               toSlug(item.title) === slugOrId ||
               item.title?.toLowerCase().includes(keyword.toLowerCase()),
           ) || items[0];
 
-        const resolved = matched.manga_id || matched.slug;
-        if (resolved) {
-          registerMangaSlug(slugOrId, resolved);
-          return resolved;
+        if (matched?.id) {
+          registerMangaSlug(slugOrId, matched.id);
+          return matched.id;
         }
       }
     } catch (e) {
       console.error("Gagal resolve manga ID:", e.message);
     }
-    return slugOrId;
+    return "";
   }
 
   const getDetail = async (slugOrId) => {
     if (!slugOrId) return null;
 
-    const detailCacheKey = `komik_detail_assembled_${slugOrId}`;
+    const detailCacheKey = `komik_detail_v4_${slugOrId}`;
     const cachedDetail = getCache(detailCacheKey);
     if (cachedDetail) return cachedDetail;
 
     return withSingleflight(detailCacheKey, async () => {
-      if (slugOrId.startsWith("komikudetail-")) {
-        const realSlug = slugOrId.replace("komikudetail-", "");
-        const komikuJson = await fetchKomikuAPI(
-          `${KOMIKU_ENDPOINTS.DETAIL}${realSlug}`,
-          7200,
-        );
-        if (komikuJson && !komikuJson.error) {
-          const result = normalizeKomikuDetail(komikuJson);
-          setCache(detailCacheKey, result, 7200);
-          return result;
-        }
-        return null;
-      }
-
       const mangaId = await resolveMangaId(slugOrId);
-      const [detailRes, chaptersFirstPageRes] = await Promise.all([
-        fetchAPI(`${SHINIGAMI_ENDPOINTS.DETAIL}${mangaId}`, 7200),
-        fetchAPI(`${SHINIGAMI_ENDPOINTS.CHAPTERS}${mangaId}?page=1`, 1800),
-      ]);
+      if (!UUID_REGEX.test(mangaId)) return null;
 
+      const endpoint = `${COMIC_ENDPOINTS.COMICS}${mangaId}`;
+      const detailRes = await fetchAPI(endpoint);
       const raw = detailRes?.data;
       if (!raw) return null;
 
-      if (raw.manga_id) {
-        registerMangaSlug(slugOrId, raw.manga_id);
-        if (raw.title) registerMangaSlug(toSlug(raw.title), raw.manga_id);
+      if (raw.id) {
+        registerMangaSlug(slugOrId, raw.id);
+        if (raw.title) registerMangaSlug(toSlug(raw.title), raw.id);
       }
 
-      const chaptersList = chaptersFirstPageRes?.data || [];
-      const rawPagination = chaptersFirstPageRes?.pagination || null;
-
-      const typeFormat =
-        Array.isArray(raw.format) && raw.format.length > 0
-          ? raw.format[0].name
-          : raw.format || "Manhwa";
+      const chapters = Array.isArray(raw.chapters)
+        ? raw.chapters.map(formatChapterItem)
+        : [];
 
       const assembled = {
         title: raw.title,
-        slug: raw.manga_id,
-        mangaId: raw.manga_id,
-        image: proxyImage(raw.cover_portrait || raw.cover),
-        synopsis: raw.description || "Tidak ada sinopsis.",
-        genres: raw.genres?.map((g) => g.name) || [],
-        author: raw.authors?.map((a) => a.name).join(", ") || "-",
-        artist: raw.artists?.map((a) => a.name).join(", ") || "-",
+        slug: toSlug(raw.title) || raw.id,
+        mangaId: raw.id,
+        image: proxyImage(raw.coverProxy || raw.poster || raw.cover),
+        synopsis: raw.synopsis || "Tidak ada sinopsis.",
+        genres: Array.isArray(raw.genres)
+          ? raw.genres.map((g) => g.title || g.name || String(g))
+          : [],
+        author: raw.author || "-",
+        artist: raw.artist || "-",
         status: raw.status || "Unknown",
         score: raw.rating || "",
-        type: typeFormat,
-        chapters: chaptersList.map(formatShinigamiChapter),
+        type: raw.type || "Manhwa",
+        chapters,
+        // Narz mengembalikan seluruh daftar chapter dalam 1 panggilan
         chaptersPagination: {
-          currentPage: Number(rawPagination?.current_page) || 1,
-          totalPages: Number(rawPagination?.total_pages) || 1,
-          totalRecord:
-            Number(rawPagination?.total_record) || chaptersList.length,
-          pageSize: Number(rawPagination?.page_size) || 24,
+          currentPage: 1,
+          totalPages: 1,
+          totalRecord: chapters.length,
+          pageSize: chapters.length,
         },
       };
 
-      setCache(detailCacheKey, assembled, 1800);
+      setCache(detailCacheKey, assembled, ttlFor(endpoint));
       return assembled;
     });
   };
@@ -291,28 +193,11 @@ export function createKomikProvider({ fetchShinigami, fetchKomiku, cache }) {
   const getChapter = async (mangaSlugOrId, chapterSlugOrNum) => {
     if (!chapterSlugOrNum) return null;
 
-    const chapterCacheKey = `komik_chapter_assembled_${mangaSlugOrId}_${chapterSlugOrNum}`;
+    const chapterCacheKey = `komik_chapter_v4_${mangaSlugOrId}_${chapterSlugOrNum}`;
     const cachedChapter = getCache(chapterCacheKey);
     if (cachedChapter) return cachedChapter;
 
     return withSingleflight(chapterCacheKey, async () => {
-      if (
-        typeof mangaSlugOrId === "string" &&
-        mangaSlugOrId.startsWith("komikudetail-")
-      ) {
-        const targetSlug = chapterSlugOrNum.replace("komikuchapter-", "");
-        const komikuRes = await fetchKomikuAPI(
-          `${KOMIKU_ENDPOINTS.CHAPTER}${targetSlug}`,
-          86400,
-        );
-        if (komikuRes && !komikuRes.error) {
-          const normalized = normalizeKomikuChapter(komikuRes);
-          setCache(chapterCacheKey, normalized, 86400);
-          return normalized;
-        }
-        return null;
-      }
-
       let targetChapterId = chapterSlugOrNum;
 
       if (!UUID_REGEX.test(targetChapterId)) {
@@ -322,126 +207,66 @@ export function createKomikProvider({ fetchShinigami, fetchKomiku, cache }) {
         if (uuidMatch) {
           targetChapterId = uuidMatch[1];
         } else {
-          const mangaId = await resolveMangaId(mangaSlugOrId);
+          const detail = await getDetail(mangaSlugOrId);
           const cleanNum = String(chapterSlugOrNum).replace(/[^0-9.]/g, "");
-          const detailRes = await fetchAPI(
-            `${SHINIGAMI_ENDPOINTS.CHAPTERS}${mangaId}?page=1`,
-            1800,
+          const found = (detail?.chapters || []).find(
+            (ch) => String(ch.chapterNumber) === cleanNum,
           );
-          const found = (detailRes?.data || []).find(
-            (ch) => String(ch.chapter_number) === cleanNum,
-          );
-          if (found) targetChapterId = found.chapter_id;
+          if (found) targetChapterId = found.chapterId;
         }
       }
 
       if (!UUID_REGEX.test(targetChapterId)) return null;
 
-      const res = await fetchAPI(
-        `${SHINIGAMI_ENDPOINTS.READ}${targetChapterId}`,
-        86400,
-      );
-      if (!res || !res.data) return null;
+      const endpoint = `${COMIC_ENDPOINTS.CHAPTERS}${targetChapterId}`;
+      const res = await fetchAPI(endpoint);
+      const raw = res?.data;
+      if (!raw) return null;
 
-      const raw = res.data;
-      const rawImages = raw.images || raw.pages || [];
-      const formatChSlug = (chNum, chId) =>
-        chId ? `chapter-${chNum ?? "0"}-${chId}` : null;
-      const prevChapter = raw.prev_chapter || null;
-      const nextChapter = raw.next_chapter || null;
+      // Prioritaskan signed proxy URL dari Narz agar aman dari blokir hotlink
+      const rawImages =
+        Array.isArray(raw.proxy) && raw.proxy.length > 0
+          ? raw.proxy
+          : Array.isArray(raw.images) && raw.images.length > 0
+            ? raw.images
+            : Array.isArray(raw.pages)
+              ? raw.pages.map((p) => p.hd || p.low)
+              : [];
+
+      const nav = raw.navigation || {};
+      const formatChSlug = (num, id) =>
+        id ? `chapter-${num ?? "0"}-${id}` : null;
 
       const result = {
-        chapterTitle: raw.chapter_number
-          ? `Chapter ${raw.chapter_number}`
-          : raw.chapter_title || raw.title || "",
-        createdAt: raw.updated_at || raw.release_date || "",
-        images: rawImages.map((img) =>
-          proxyImage(typeof img === "string" ? img : img.url || img.image),
-        ),
-        prevChapterSlug: prevChapter?.chapter_id
-          ? formatChSlug(prevChapter.chapter_number, prevChapter.chapter_id)
-          : null,
-        nextChapterSlug: nextChapter?.chapter_id
-          ? formatChSlug(nextChapter.chapter_number, nextChapter.chapter_id)
-          : null,
+        chapterTitle:
+          raw.title ||
+          (raw.number != null ? `Chapter ${raw.number}` : "Chapter"),
+        createdAt: raw.date || "",
+        images: rawImages.filter(Boolean).map((img) => proxyImage(img)),
+        prevChapterSlug: formatChSlug(nav.prevNumber, nav.prev),
+        nextChapterSlug: formatChSlug(nav.nextNumber, nav.next),
       };
 
-      setCache(chapterCacheKey, result, 86400);
+      setCache(chapterCacheKey, result, ttlFor(endpoint));
       return result;
     });
   };
 
   const KomikProvider = {
     getHome: async () => {
-      // Kalau /home sedang rusak di server penyedia, jangan ditembak lagi selama 5 menit
-      const homeBroken = getCache("komik_home_broken");
-      let res = null;
-      if (!homeBroken) {
-        try {
-          res = await fetchAPI(SHINIGAMI_ENDPOINTS.HOME, 1800);
-        } catch (err) {
-          // clientFetcher melempar emptyUpstream kalau semua daftar /home kosong.
-          // Error lain (429, 403, timeout) tetap dilempar: fallback di bawah tidak akan menolong.
-          if (!err?.emptyUpstream && !(err?.status >= 500)) throw err;
-        }
-      }
-
-      const formatItems = (list) => {
-        if (!Array.isArray(list)) return [];
-        return list.map((item) => ({
-          title: item.title,
-          slug: extractAndRegisterSlug(item),
-          mangaId: item.manga_id,
-          image: proxyImage(
-            item.cover_portrait || item.cover || item.thumbnail,
-          ),
-          chapter: item.chapter || item.latest_chapter || "",
-          score: item.rating || item.score || "",
-          type: item.format || item.type || "Manhwa",
-        }));
-      };
-
-      const home = res
-        ? {
-            latest: formatItems(res.data?.latest || res.latest),
-            popular: formatItems(res.data?.popular || res.popular),
-            recommendations: formatItems(
-              res.data?.recommended ||
-                res.data?.recommendations ||
-                res.recommended ||
-                res.recommendations,
-            ),
-          }
-        : { latest: [], popular: [], recommendations: [] };
-
-      if (
-        home.latest.length ||
-        home.popular.length ||
-        home.recommendations.length
-      ) {
-        return home;
-      }
-
-      // FALLBACK: /home kosong atau error server -> rakit dari endpoint yang masih hidup.
-      setCache("komik_home_broken", true, 300);
-      const popularFail = getCache("komik_popular_fail"); // jangan menembak endpoint yang baru gagal
       const [lat, pop] = await Promise.allSettled([
-        KomikProvider.getLatest(1),
-        popularFail ? Promise.reject(popularFail) : KomikProvider.getPopular(1),
+        KomikProvider.getLatest(1, 10),
+        KomikProvider.getPopular({ limit: 10 }),
       ]);
-      if (pop.status === "rejected" && !popularFail) {
-        setCache("komik_popular_fail", pop.reason, 120);
-      }
-      // dua-duanya gagal: lempar error aslinya (UI menampilkan pesan + tombol coba lagi)
-      if (lat.status === "rejected" && pop.status === "rejected")
+
+      if (lat.status === "rejected" && pop.status === "rejected") {
         throw lat.reason;
+      }
 
       return {
-        latest: lat.status === "fulfilled" ? lat.value.data.slice(0, 10) : [],
-        popular: pop.status === "fulfilled" ? pop.value.data.slice(0, 10) : [],
+        latest: lat.status === "fulfilled" ? lat.value.data : [],
+        popular: pop.status === "fulfilled" ? pop.value.data : [],
         recommendations: [],
-        fallback: true,
-        // dipakai UI kalau mau menampilkan "bagian ini gagal" per baris
         errors: {
           latest: lat.status === "rejected" ? lat.reason : null,
           popular: pop.status === "rejected" ? pop.reason : null,
@@ -449,143 +274,80 @@ export function createKomikProvider({ fetchShinigami, fetchKomiku, cache }) {
       };
     },
 
-    getLatest: async (page = 1) => {
+    getLatest: async (page = 1, limit = 24) => {
       const res = await fetchAPI(
-        `${SHINIGAMI_ENDPOINTS.LATEST}?page=${page}`,
-        1200,
+        `${COMIC_ENDPOINTS.LIST}?isUpdate=1&page=${page}&limit=${limit}`,
       );
-      if (!res) return { data: [], pagination: null };
+      const d = res?.data || {};
       return {
-        data: (res.data || []).map((item) => ({
-          title: item.title,
-          slug: extractAndRegisterSlug(item),
-          mangaId: item.manga_id,
-          image: proxyImage(
-            item.cover_portrait || item.cover || item.thumbnail,
-          ),
-          chapter: item.chapter || item.latest_chapter || "",
-          score: item.rating || "",
-          type: item.format || item.type || "Manhwa",
-        })),
-        pagination: res.pagination || null,
+        data: (d.items || []).map(formatComicCard),
+        pagination: normalizeListPagination(d.pagination, page),
       };
     },
 
-    getPopular: async (page = 1) => {
-      const res = await fetchAPI(
-        `${SHINIGAMI_ENDPOINTS.POPULAR}?page=${page}`,
-        3600,
-      );
-      if (!res) return { data: [], pagination: null };
+    // Mendukung cursor pagination Narz (/api/v1/comic/top)
+    getPopular: async (opts = {}) => {
+      const params =
+        typeof opts === "object" && opts !== null ? opts : { limit: 24 };
+      const filter = params.filter || "all_time";
+      const limit = params.limit || 24;
+      const cursor = params.cursor || "";
+
+      const qs = new URLSearchParams({
+        filter,
+        limit: String(limit),
+      });
+      if (cursor) qs.set("cursor", cursor);
+
+      const res = await fetchAPI(`${COMIC_ENDPOINTS.TOP}?${qs.toString()}`);
+      const d = res?.data || {};
       return {
-        data: (res.data || []).map((item) => ({
-          title: item.title,
-          slug: extractAndRegisterSlug(item),
-          mangaId: item.manga_id,
-          image: proxyImage(
-            item.cover_portrait || item.cover || item.thumbnail,
-          ),
-          chapter: item.chapter || item.latest_chapter || "",
-          score: item.rating || "",
-          type: item.format || item.type || "Manhwa",
-        })),
-        pagination: res.pagination || null,
+        data: (d.items || []).map(formatComicCard),
+        cursor: d.cursor || { next: null, hasNext: false },
+        pagination: null,
       };
     },
 
     getGenres: async () => {
-      const res = await fetchAPI(SHINIGAMI_ENDPOINTS.GENRES, 7 * 24 * 3600);
-      if (!res || !res.data) return [];
-      return res.data.map((genre) => ({
-        name: genre.name || genre.title || "Unknown",
-        slug: genre.slug || genre.id || "",
+      const res = await fetchAPI(COMIC_ENDPOINTS.GENRES);
+      const items = res?.data?.items || res?.data || [];
+      return items.map((g) => ({
+        name: g.title || g.name || "Unknown",
+        slug: g.slug || g.id || "",
       }));
     },
 
-    search: async (keyword, page = 1) => {
+    search: async (keyword, page = 1, limit = 20) => {
       const cleanKeyword = (keyword || "").trim().toLowerCase();
       if (!cleanKeyword) return { data: [], pagination: null, message: null };
 
-      const searchCacheKey = `komik_combined_search_${cleanKeyword}_p${page}`;
-      const cachedSearch = getCache(searchCacheKey);
-      if (cachedSearch) return cachedSearch;
+      const cacheKey = `komik_search_v4_${cleanKeyword}_p${page}`;
+      const cached = getCache(cacheKey);
+      if (cached) return cached;
 
-      return withSingleflight(searchCacheKey, async () => {
-        // Halaman 1 tanpa ?page=1 agar sesuai endpoint resmi & kena cache Cloudflare
-        const shinigamiUrl =
-          page > 1
-            ? `${SHINIGAMI_ENDPOINTS.SEARCH}${encodeURIComponent(cleanKeyword)}?page=${page}`
-            : `${SHINIGAMI_ENDPOINTS.SEARCH}${encodeURIComponent(cleanKeyword)}`;
-
-        const [shinigamiSettled, komikuSettled] = await Promise.allSettled([
-          fetchAPI(shinigamiUrl, 1800),
-          fetchKomikuAPI(
-            `${KOMIKU_ENDPOINTS.SEARCH}${encodeURIComponent(cleanKeyword)}`,
-            1800,
-          ),
-        ]);
-
-        // Hanya lempar error jika KEDUA sumber (Shinigami & Komiku) sama-sama gagal
-        if (
-          shinigamiSettled.status === "rejected" &&
-          komikuSettled.status === "rejected"
-        ) {
-          throw shinigamiSettled.reason;
-        }
-
-        const shinigamiRes =
-          shinigamiSettled.status === "fulfilled"
-            ? shinigamiSettled.value
-            : null;
-        const komikuJson =
-          komikuSettled.status === "fulfilled" ? komikuSettled.value : null;
-
-        const shinigamiList = shinigamiRes?.data || shinigamiRes || [];
-        const pagination = shinigamiRes?.pagination || null;
-        const komikuList =
-          komikuJson?.status && Array.isArray(komikuJson.data)
-            ? komikuJson.data.map(normalizeKomikuSearch)
-            : [];
-
-        const formattedShinigami = Array.isArray(shinigamiList)
-          ? shinigamiList.map(formatShinigamiCard)
-          : [];
-
-        const combinedMap = new Map();
-        [...formattedShinigami, ...komikuList].forEach((item) => {
-          if (!item?.title) return;
-          const cleanTitle = item.title.toLowerCase().trim();
-          if (!combinedMap.has(cleanTitle)) {
-            combinedMap.set(cleanTitle, item);
-          }
-        });
-
-        const finalOutput = {
-          data: Array.from(combinedMap.values()),
-          pagination,
+      return withSingleflight(cacheKey, async () => {
+        const endpoint = `${COMIC_ENDPOINTS.SEARCH}?q=${encodeURIComponent(cleanKeyword)}&page=${page}&limit=${limit}`;
+        const res = await fetchAPI(endpoint);
+        const d = res?.data || {};
+        const output = {
+          data: (d.items || []).map(formatComicCard),
+          pagination: normalizeListPagination(d.pagination, page),
           message: null,
         };
-
-        if (finalOutput.data.length > 0) {
-          setCache(searchCacheKey, finalOutput, 1800);
-        }
-
-        return finalOutput;
+        if (output.data.length > 0)
+          setCache(cacheKey, output, ttlFor(endpoint));
+        return output;
       });
     },
 
-    getKomikByGenre: async (genreSlug, page = 1) => {
-      const endpoint = `${SHINIGAMI_ENDPOINTS.ADVANCED_SEARCH}?genre_include=${genreSlug}&page=${page}`;
-      const res = await fetchAPI(endpoint, 3600);
-      if (!res) return { data: [], pagination: null };
+    getKomikByGenre: async (genreSlug, page = 1, limit = 24) => {
+      const res = await fetchAPI(
+        `${COMIC_ENDPOINTS.LIST}?genre=${encodeURIComponent(genreSlug)}&page=${page}&limit=${limit}`,
+      );
+      const d = res?.data || {};
       return {
-        data: (res.data || []).map((item) => ({
-          ...formatShinigamiCard(item),
-          chapter: item.latest_chapter
-            ? `Chapter ${item.latest_chapter}`
-            : item.chapter || "",
-        })),
-        pagination: res.pagination || null,
+        data: (d.items || []).map(formatComicCard),
+        pagination: normalizeListPagination(d.pagination, page),
       };
     },
 
@@ -595,50 +357,33 @@ export function createKomikProvider({ fetchShinigami, fetchKomiku, cache }) {
       status = "",
       genre = "",
     ) => {
-      let endpoint = `${SHINIGAMI_ENDPOINTS.ADVANCED_SEARCH}?page=${page}`;
-      if (format) endpoint += `&format=${encodeIComponent(format)}`;
-      if (status) endpoint += `&status=${encodeURIComponent(status)}`;
-      if (genre) endpoint += `&genre_include=${encodeURIComponent(genre)}`;
+      const qs = new URLSearchParams({
+        page: String(page),
+        limit: "24",
+      });
+      if (format) qs.set("format", format.toLowerCase());
+      if (genre) qs.set("genre", genre);
 
-      const res = await fetchAPI(endpoint, 1800);
-      if (!res) return { data: [], pagination: null };
-      return {
-        data: (res.data || []).map((item) => ({
-          ...formatShinigamiCard(item),
-          chapter: item.latest_chapter
-            ? `Chapter ${item.latest_chapter}`
-            : item.chapter || "",
-        })),
-        pagination: res.pagination || null,
-      };
-    },
+      const res = await fetchAPI(`${COMIC_ENDPOINTS.LIST}?${qs.toString()}`);
+      const d = res?.data || {};
+      let items = (d.items || []).map(formatComicCard);
 
-    getChaptersPage: async (mangaSlugOrId, page = 2) => {
-      const cleanPage = Math.max(1, Number(page) || 1);
-      const mangaId = await resolveMangaId(mangaSlugOrId);
-      if (!mangaId) return { chapters: [], pagination: null };
-
-      const ttl = cleanPage === 1 ? 1800 : 12 * 3600;
-      const res = await fetchAPI(
-        `${SHINIGAMI_ENDPOINTS.CHAPTERS}${mangaId}?page=${cleanPage}`,
-        ttl,
-      );
-
-      if (!res || !Array.isArray(res.data)) {
-        return { chapters: [], pagination: null };
+      // Narz /comic/list belum menyediakan param query status -> filter di sisi klien
+      if (status) {
+        const target = status.toLowerCase();
+        items = items.filter(
+          (it) => (it.status || "").toLowerCase() === target,
+        );
       }
 
-      const rawPag = res.pagination || {};
       return {
-        chapters: res.data.map(formatShinigamiChapter),
-        pagination: {
-          currentPage: Number(rawPag.current_page) || cleanPage,
-          totalPages: Number(rawPag.total_pages) || cleanPage,
-          totalRecord: Number(rawPag.total_record) || 0,
-          pageSize: Number(rawPag.page_size) || 24,
-        },
+        data: items,
+        pagination: normalizeListPagination(d.pagination, page),
       };
     },
+
+    // Tidak lagi perlu pagination chapter tambahan karena detail sudah full chapter
+    getChaptersPage: async () => ({ chapters: [], pagination: null }),
 
     getDetail,
     getChapter,

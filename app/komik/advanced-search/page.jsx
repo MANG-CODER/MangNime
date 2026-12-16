@@ -1,22 +1,23 @@
+import { Suspense } from "react";
 import AdvancedSearchClient from "@/components/komik/AdvancedSearchClient";
+import GridSkeleton from "@/components/ui/GridSkeleton";
 
-export async function generateMetadata() {
-  return { title: "Pencarian Lanjutan Komik - MangNime" };
-}
+export const metadata = {
+  title: "Filter Lanjutan Komik - MangNime",
+  description:
+    "Cari dan saring manga, manhwa, dan manhua berdasarkan format, status, dan genre di MangNime.",
+};
 
-// Tanpa fetch di server. Filter dibaca dari URL, datanya diambil di browser
-// oleh AdvancedSearchClient. Sengaja TANPA `key` supaya panel filter nggak di-remount.
-export default async function AdvancedSearchPage({ searchParams }) {
-  const resolvedParams = await searchParams;
-  const format = resolvedParams?.format || "";
-  const status = resolvedParams?.status || "";
-  const genre = resolvedParams?.genre || "";
-  const page = Math.max(1, parseInt(resolvedParams?.page || 1, 10) || 1);
-
+export default function AdvancedSearchPage() {
   return (
-    <AdvancedSearchClient
-      currentFilters={{ format, status, genre }}
-      page={page}
-    />
+    <Suspense
+      fallback={
+        <div className="container mx-auto max-w-[1400px] px-4 md:px-8 pt-6 pb-16">
+          <GridSkeleton count={10} />
+        </div>
+      }
+    >
+      <AdvancedSearchClient />
+    </Suspense>
   );
 }

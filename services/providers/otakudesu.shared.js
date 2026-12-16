@@ -1,70 +1,428 @@
-// Logika provider anime (Otakudesu via Sankanime), tanpa urusan fetch.
-// Fetcher disuntik, jadi bisa dipakai di server maupun browser.
+// Provider Anime (Narz API via Cloudflare Worker).
+import { NARZ_ANIME_BASE } from "../core/narzConfig";
 
-const BASE_URL =
-  process.env.SANKANIME_BASE_URL || "https://www.sankavollerei.web.id/anime";
-
+// Di OTAKUDESU_ENDPOINTS (baris 4)
 export const OTAKUDESU_ENDPOINTS = {
   HOME: "/home",
-  ONGOING: "/ongoing-anime/",
-  COMPLETE: "/complete-anime/",
+  ONGOING: "/ongoing/",
+  COMPLETE: "/complete/",
   SEARCH: "/search/",
-  ANIME: "/anime/",
+  DETAIL: "/detail/",
   BATCH: "/batch/",
-  GENRE: "/genre",
+  GENRES: "/genres",
   SCHEDULE: "/schedule",
   EPISODE: "/episode/",
-  SERVER: "/server/",
+  MOVIE: "/movie/",
+  MIRROR: "/mirror",
 };
 
-/**
- * @param {(url: string) => Promise<any>} fetchJson  server: coreFetcher, browser: clientFetch
- * @param {{strict?: boolean}} opts  strict=true -> error dilempar (dipakai di browser supaya UI bisa
- *   bedain "gagal" vs "kosong"). strict=false -> perilaku lama: error ditelan, return data kosong.
- */
+function cleanSlug(val) {
+  if (!val || typeof val !== "string") return "";
+  if (
+    val.includes("://") ||
+    val.startsWith("https:/") ||
+    val.startsWith("http:/")
+  ) {
+    const parts = val.split("/").filter(Boolean);
+    return parts[parts.length - 1] || "";
+  }
+  return val.replace(/^\/+|\/+$/g, "");
+}
+
+function cleanEpisodeNumber(val) {
+  if (val == null || val === "") return "";
+  return String(val)
+    .replace(/^episode\s+/i, "")
+    .trim();
+}
+
+function extractHost(urlStr, fallback = "otakudesu.show") {
+  try {
+    return new URL(urlStr).hostname.toLowerCase();
+  } catch {
+    return fallback;
+  }
+}
+
+function normalizeGenres(list) {
+  if (!Array.isArray(list)) return [];
+  return list.map((g) => {
+    const slug = g.slug || g.genreId || "";
+    const title = g.name || g.title || "Unknown";
+    return {
+      ...g,
+      title,
+      name: title,
+      genreId: slug,
+      slug,
+    };
+  });
+}
+
+function normalizeMirrorQualities(mirrors, otakudesuUrl) {
+  if (!Array.isArray(mirrors) || mirrors.length === 0) return [];
+  const host = extractHost(otakudesuUrl, "otakudesu.show");
+  const byQuality = new Map();
+
+  for (const m of mirrors) {
+    const directUrl =
+      typeof m.url === "string" && m.url.startsWith("http")
+        ? m.url
+        : typeof m.content === "string" && m.content.startsWith("http")
+          ? m.content
+          : null;
+
+    const serverId = directUrl
+      ? directUrl
+      : typeof m.content === "string" && m.content.trim()
+        ? `${host}|${m.content.trim()}`
+        : null;
+
+    if (!serverId) continue;
+
+    const qual = String(m.quality || "HD").trim();
+    const providerName = String(m.provider || "Server").trim();
+
+    if (!byQuality.has(qual)) byQuality.set(qual, []);
+    const list = byQuality.get(qual);
+    if (!list.some((item) => item.serverId === serverId)) {
+      list.push({
+        title: providerName,
+        label: `${providerName} (${qual})`,
+        serverId,
+      });
+    }
+  }
+
+  // Urutkan resolusi tertinggi dulu (1080p -> 720p -> 480p -> 360p)
+  return Array.from(byQuality.entries())
+    .sort((a, b) => (parseInt(b[0], 10) || 0) - (parseInt(a[0], 10) || 0))
+    .map(([title, serverList]) => ({ title, serverList }));
+}
+
+function normalizeBatchLink(l) {
+  if (!l || typeof l !== "object") return null;
+  const url = l.url || l.href || l.link || "";
+  if (!url) return null;
+  return {
+    title: l.title || l.provider || l.host || l.server || "Download",
+    url,
+  };
+}
+
+function normalizeBatchQuality(q) {
+  const rawUrls = Array.isArray(q?.urls)
+    ? q.urls
+    : Array.isArray(q?.links)
+      ? q.links
+      : Array.isArray(q?.servers)
+        ? q.servers
+        : [];
+
+  return {
+    title: q?.title || q?.resolution || q?.quality || "HD",
+    size: q?.size || q?.file_size || "",
+    urls: rawUrls.map(normalizeBatchLink).filter(Boolean),
+  };
+}
+
+function normalizeBatchDownloads(raw) {
+  const dl =
+    raw?.downloadUrl || raw?.download_urls || raw?.downloads || raw?.links;
+  if (!dl) return { formats: [] };
+
+  // 1. Format { formats: [...] }
+  if (Array.isArray(dl.formats)) {
+    return {
+      formats: dl.formats
+        .map((f) => ({
+          title: f?.title || f?.format || "Batch Download",
+          qualities: (Array.isArray(f?.qualities) ? f.qualities : [])
+            .map(normalizeBatchQuality)
+            .filter((q) => q.urls.length > 0),
+        }))
+        .filter((f) => f.qualities.length > 0),
+    };
+  }
+
+  // 2. Format array
+  if (Array.isArray(dl) && dl.length > 0) {
+    if (Array.isArray(dl[0]?.qualities)) {
+      return {
+        formats: dl
+          .map((f) => ({
+            title: f?.title || f?.format || "Batch Download",
+            qualities: f.qualities
+              .map(normalizeBatchQuality)
+              .filter((q) => q.urls.length > 0),
+          }))
+          .filter((f) => f.qualities.length > 0),
+      };
+    }
+
+    if (
+      Array.isArray(dl[0]?.urls) ||
+      Array.isArray(dl[0]?.links) ||
+      Array.isArray(dl[0]?.servers)
+    ) {
+      const qualities = dl
+        .map(normalizeBatchQuality)
+        .filter((q) => q.urls.length > 0);
+      return {
+        formats: qualities.length
+          ? [{ title: "Batch Download", qualities }]
+          : [],
+      };
+    }
+
+    // Flat array [{ format, quality/resolution, size, provider, url }]
+    const byFormat = new Map();
+    for (const item of dl) {
+      const link = normalizeBatchLink(item);
+      if (!link) continue;
+      const fmt = String(item.format || "Batch Download").toUpperCase();
+      const qual = String(item.quality || item.resolution || "HD");
+      const size = item.size || item.file_size || "";
+      if (!byFormat.has(fmt)) byFormat.set(fmt, new Map());
+      const qMap = byFormat.get(fmt);
+      if (!qMap.has(qual)) qMap.set(qual, { title: qual, size, urls: [] });
+      qMap.get(qual).urls.push(link);
+    }
+    return {
+      formats: Array.from(byFormat.entries()).map(([title, qMap]) => ({
+        title,
+        qualities: Array.from(qMap.values()),
+      })),
+    };
+  }
+
+  // 3. Format object map: { mp4: [...], mkv: [...] } atau { "720p": [...] }
+  if (typeof dl === "object") {
+    const entries = Object.entries(dl).filter(
+      ([, v]) => Array.isArray(v) && v.length > 0,
+    );
+    if (entries.length === 0) return { formats: [] };
+
+    const firstVal = entries[0][1][0];
+    const isQualityGroups =
+      Array.isArray(firstVal?.urls) ||
+      Array.isArray(firstVal?.links) ||
+      Array.isArray(firstVal?.servers);
+
+    if (isQualityGroups) {
+      return {
+        formats: entries
+          .map(([fmtKey, list]) => ({
+            title: fmtKey.toUpperCase(),
+            qualities: list
+              .map(normalizeBatchQuality)
+              .filter((q) => q.urls.length > 0),
+          }))
+          .filter((f) => f.qualities.length > 0),
+      };
+    }
+
+    const qualities = entries
+      .map(([qualKey, links]) => ({
+        title: qualKey,
+        size: "",
+        urls: links.map(normalizeBatchLink).filter(Boolean),
+      }))
+      .filter((q) => q.urls.length > 0);
+
+    return {
+      formats: qualities.length ? [{ title: "Batch Download", qualities }] : [],
+    };
+  }
+
+  return { formats: [] };
+}
+
+function normalizeBatch(raw, fallbackSlug = "") {
+  if (!raw) return null;
+  const fallbackTitle = cleanSlug(fallbackSlug)
+    .replace(/-/g, " ")
+    .replace(/\b\w/g, (l) => l.toUpperCase());
+
+  return {
+    ...raw,
+    title:
+      raw.title ||
+      raw.batch ||
+      raw.anime_name ||
+      raw.anime?.title ||
+      fallbackTitle ||
+      "Download Batch",
+    animeId: cleanSlug(
+      raw.animeId || raw.anime_id || raw.anime?.slug || raw.anime_slug || "",
+    ),
+    poster: raw.poster || raw.image || raw.thumb || raw.anime?.poster || "",
+    score: raw.score || raw.rating || "",
+    type: raw.type || "",
+    episodes: raw.episodes || raw.total_episode || raw.episode_count || "",
+    downloadUrl: normalizeBatchDownloads(raw),
+  };
+}
+
 export function createOtakudesuProvider(fetchJson, { strict = false } = {}) {
   const OtakudesuProvider = {
-    normalizeList: (data) => {
+    normalizeList: (data, defaultStatus = "") => {
       if (!Array.isArray(data)) return [];
-      return data.map((item) => ({
-        ...item,
-        source: "otakudesu",
-        type: item.type || item.status,
-      }));
-    },
-
-    normalizeDetail: (data) => {
-      if (!data) return null;
-      return { ...data, source: "otakudesu" };
+      return data.map((item) => {
+        const slug = cleanSlug(item.slug || item.animeId || item.id);
+        const epNum = cleanEpisodeNumber(
+          item.current_episode ??
+            item.episode_count ??
+            item.episodes ??
+            item.episode,
+        );
+        return {
+          ...item,
+          title: item.title || item.anime_name || "Tanpa Judul",
+          slug,
+          animeId: slug,
+          poster: item.poster || item.image || item.thumb || "",
+          episodes: epNum,
+          episode: epNum,
+          releaseDay: item.release_day || item.releaseDay || "",
+          score: item.rating || item.score || "",
+          status: item.status || defaultStatus,
+          type:
+            item.type ||
+            item.release_day ||
+            item.status ||
+            defaultStatus ||
+            "Anime",
+          source: "otakudesu",
+        };
+      });
     },
 
     normalizePagination: (rawPagination) => {
       if (!rawPagination) return null;
+      const currentPage = Number(
+        rawPagination.current_page ?? rawPagination.currentPage ?? 1,
+      );
+      const totalPages = Number(
+        rawPagination.last_visible_page ??
+          rawPagination.totalPages ??
+          rawPagination.total_pages ??
+          currentPage,
+      );
+      const hasNextPage = Boolean(
+        rawPagination.has_next_page ??
+        rawPagination.hasNextPage ??
+        currentPage < totalPages,
+      );
+      const hasPrevPage = Boolean(
+        rawPagination.has_previous_page ??
+        rawPagination.hasPrevPage ??
+        currentPage > 1,
+      );
+
       return {
-        currentPage: Number(rawPagination.currentPage) || 1,
-        hasNextPage: rawPagination.hasNextPage || false,
-        hasPrevPage: rawPagination.hasPrevPage || false,
-        nextPage: rawPagination.hasNextPage
-          ? Number(rawPagination.currentPage) + 1
+        currentPage,
+        hasNextPage,
+        hasPrevPage,
+        nextPage: hasNextPage
+          ? Number(rawPagination.next_page ?? currentPage + 1)
           : null,
-        prevPage: rawPagination.hasPrevPage
-          ? Number(rawPagination.currentPage) - 1
+        prevPage: hasPrevPage
+          ? Number(rawPagination.previous_page ?? currentPage - 1)
           : null,
-        totalPages:
-          Number(rawPagination.totalPages) ||
-          Number(rawPagination.currentPage) + 1,
+        totalPages,
+      };
+    },
+
+    normalizeDetail: (raw, fallbackSlug = "") => {
+      if (!raw) return null;
+      const slug = cleanSlug(raw.slug) || cleanSlug(fallbackSlug);
+
+      const rawEpisodes = Array.isArray(raw.episode_lists)
+        ? raw.episode_lists
+        : Array.isArray(raw.episodeList)
+          ? raw.episodeList
+          : [];
+
+      const mappedEpisodes = rawEpisodes.map((ep, idx) => {
+        const epSlug = cleanSlug(ep.slug || ep.episodeId);
+        const epNum =
+          ep.episode_number ??
+          ep.eps ??
+          (ep.episode?.match(/Episode\s+([\d.]+)/i)?.[1] || idx + 1);
+        return {
+          title: ep.episode || ep.title || `Episode ${epNum}`,
+          eps: epNum,
+          episodeId: epSlug,
+          slug: epSlug,
+          date: ep.date || ep.release_date || "",
+        };
+      });
+
+      if (
+        mappedEpisodes.length > 1 &&
+        Number(mappedEpisodes[0].eps) <
+          Number(mappedEpisodes[mappedEpisodes.length - 1].eps)
+      ) {
+        mappedEpisodes.reverse();
+      }
+
+      const synopsisParagraphs =
+        typeof raw.synopsis === "string"
+          ? raw.synopsis
+              .split(/\n+/)
+              .map((p) => p.trim())
+              .filter(Boolean)
+          : Array.isArray(raw.synopsis?.paragraphs)
+            ? raw.synopsis.paragraphs
+            : [];
+
+      const batchObj = raw.batch
+        ? {
+            ...raw.batch,
+            batchId: cleanSlug(
+              raw.batch.slug || raw.batch.batchId || raw.batch.batch_id,
+            ),
+          }
+        : null;
+
+      return {
+        ...raw,
+        slug,
+        animeId: slug,
+        title: raw.title || "",
+        japanese: raw.japanese_title || raw.japanese || "",
+        poster: raw.poster || raw.image || "",
+        score: raw.rating || raw.score || "",
+        studios: raw.studio || raw.studios || "",
+        status: raw.status || "",
+        type: raw.type || "TV",
+        duration: raw.duration || "",
+        synopsis: { paragraphs: synopsisParagraphs },
+        genreList: normalizeGenres(raw.genres || raw.genreList),
+        episodeList: mappedEpisodes,
+        recommendedAnimeList: OtakudesuProvider.normalizeList(
+          raw.recommendations || raw.recommendedAnimeList || [],
+        ),
+        batch: batchObj,
+        source: "otakudesu",
       };
     },
 
     getHome: async () => {
       try {
-        const res = await fetchJson(`${BASE_URL}${OTAKUDESU_ENDPOINTS.HOME}`);
+        const res = await fetchJson(
+          `${NARZ_ANIME_BASE}${OTAKUDESU_ENDPOINTS.HOME}`,
+        );
+        const d = res?.data || {};
         return {
           ongoing: OtakudesuProvider.normalizeList(
-            res?.data?.ongoing?.animeList || [],
+            d.ongoing_anime || d.ongoing?.animeList || [],
+            "Ongoing",
           ),
           completed: OtakudesuProvider.normalizeList(
-            res?.data?.completed?.animeList || [],
+            d.complete_anime || d.completed?.animeList || [],
+            "Completed",
           ),
         };
       } catch (err) {
@@ -75,11 +433,17 @@ export function createOtakudesuProvider(fetchJson, { strict = false } = {}) {
 
     getOngoing: async (page = 1) => {
       try {
-        const res = await fetchJson(`${BASE_URL}/ongoing-anime?page=${page}`);
-        const list = res?.data?.animeList || res?.data || [];
+        const res = await fetchJson(
+          `${NARZ_ANIME_BASE}${OTAKUDESU_ENDPOINTS.ONGOING}${page}`,
+        );
+        const d = res?.data || {};
+        const list =
+          d.ongoingAnimeData || d.animeList || (Array.isArray(d) ? d : []);
         return {
-          data: OtakudesuProvider.normalizeList(list),
-          pagination: OtakudesuProvider.normalizePagination(res?.pagination),
+          data: OtakudesuProvider.normalizeList(list, "Ongoing"),
+          pagination: OtakudesuProvider.normalizePagination(
+            d.paginationData || d.pagination || res?.pagination,
+          ),
         };
       } catch (err) {
         if (strict) throw err;
@@ -89,11 +453,17 @@ export function createOtakudesuProvider(fetchJson, { strict = false } = {}) {
 
     getCompleted: async (page = 1) => {
       try {
-        const res = await fetchJson(`${BASE_URL}/complete-anime?page=${page}`);
-        const list = res?.data?.animeList || res?.data || [];
+        const res = await fetchJson(
+          `${NARZ_ANIME_BASE}${OTAKUDESU_ENDPOINTS.COMPLETE}${page}`,
+        );
+        const d = res?.data || {};
+        const list =
+          d.completeAnimeData || d.animeList || (Array.isArray(d) ? d : []);
         return {
-          data: OtakudesuProvider.normalizeList(list),
-          pagination: OtakudesuProvider.normalizePagination(res?.pagination),
+          data: OtakudesuProvider.normalizeList(list, "Completed"),
+          pagination: OtakudesuProvider.normalizePagination(
+            d.paginationData || d.pagination || res?.pagination,
+          ),
         };
       } catch (err) {
         if (strict) throw err;
@@ -106,9 +476,7 @@ export function createOtakudesuProvider(fetchJson, { strict = false } = {}) {
         const cleanQuery = (query || "").trim().toLowerCase();
         if (!cleanQuery) return [];
         const res = await fetchJson(
-          `${BASE_URL}${OTAKUDESU_ENDPOINTS.SEARCH}${encodeURIComponent(
-            cleanQuery,
-          )}`,
+          `${NARZ_ANIME_BASE}${OTAKUDESU_ENDPOINTS.SEARCH}${encodeURIComponent(cleanQuery)}`,
         );
         const data = res?.data?.animeList || res?.data || [];
         return OtakudesuProvider.normalizeList(data);
@@ -122,9 +490,9 @@ export function createOtakudesuProvider(fetchJson, { strict = false } = {}) {
       if (!slug) return null;
       try {
         const res = await fetchJson(
-          `${BASE_URL}${OTAKUDESU_ENDPOINTS.ANIME}${slug}`,
+          `${NARZ_ANIME_BASE}${OTAKUDESU_ENDPOINTS.DETAIL}${encodeURIComponent(slug)}`,
         );
-        return OtakudesuProvider.normalizeDetail(res?.data);
+        return OtakudesuProvider.normalizeDetail(res?.data, slug);
       } catch (err) {
         if (strict) throw err;
         return null;
@@ -135,9 +503,74 @@ export function createOtakudesuProvider(fetchJson, { strict = false } = {}) {
       if (!slug) return null;
       try {
         const res = await fetchJson(
-          `${BASE_URL}${OTAKUDESU_ENDPOINTS.EPISODE}${slug}`,
+          `${NARZ_ANIME_BASE}${OTAKUDESU_ENDPOINTS.EPISODE}${encodeURIComponent(slug)}`,
         );
-        return res?.data || null;
+        const raw = res?.data;
+        if (!raw) return null;
+
+        const prevSlug = cleanSlug(
+          typeof raw.previous_episode === "string"
+            ? raw.previous_episode
+            : raw.previous_episode?.slug,
+        );
+        const nextSlug = cleanSlug(
+          typeof raw.next_episode === "string"
+            ? raw.next_episode
+            : raw.next_episode?.slug,
+        );
+
+        return {
+          ...raw,
+          title: raw.episode || raw.title || "",
+          animeId: cleanSlug(raw.anime?.slug || raw.animeId),
+          defaultStreamingUrl: raw.stream_url || raw.defaultStreamingUrl || "",
+          hasPrevEpisode: Boolean(raw.has_previous_episode && prevSlug),
+          prevEpisode: prevSlug ? { episodeId: prevSlug } : null,
+          hasNextEpisode: Boolean(raw.has_next_episode && nextSlug),
+          nextEpisode: nextSlug ? { episodeId: nextSlug } : null,
+          server: {
+            qualities: normalizeMirrorQualities(
+              raw.mirrors,
+              raw.anime?.otakudesu_url,
+            ),
+          },
+          downloadUrls: raw.download_urls || null,
+          info: { episodeList: [] },
+        };
+      } catch (err) {
+        if (strict) throw err;
+        return null;
+      }
+    },
+
+    getMovie: async (slug) => {
+      if (!slug) return null;
+      try {
+        const res = await fetchJson(
+          `${NARZ_ANIME_BASE}${OTAKUDESU_ENDPOINTS.MOVIE}${encodeURIComponent(slug)}`,
+        );
+        const raw = res?.data;
+        if (!raw) return null;
+
+        return {
+          ...raw,
+          title: raw.title || "",
+          animeId: cleanSlug(slug),
+          defaultStreamingUrl: raw.iframe_src || raw.stream_url || "",
+          hasPrevEpisode: false,
+          prevEpisode: null,
+          hasNextEpisode: false,
+          nextEpisode: null,
+          server: {
+            qualities: normalizeMirrorQualities(
+              raw.mirrors,
+              raw.anime?.otakudesu_url,
+            ),
+          },
+          downloadUrls: raw.download_urls || null,
+          info: { episodeList: [] },
+          isMovie: true,
+        };
       } catch (err) {
         if (strict) throw err;
         return null;
@@ -147,9 +580,13 @@ export function createOtakudesuProvider(fetchJson, { strict = false } = {}) {
     getSchedule: async () => {
       try {
         const res = await fetchJson(
-          `${BASE_URL}${OTAKUDESU_ENDPOINTS.SCHEDULE}`,
+          `${NARZ_ANIME_BASE}${OTAKUDESU_ENDPOINTS.SCHEDULE}`,
         );
-        return res?.data || [];
+        const days = Array.isArray(res?.data) ? res.data : [];
+        return days.map((entry) => ({
+          day: entry.day,
+          anime_list: OtakudesuProvider.normalizeList(entry.anime_list || []),
+        }));
       } catch (err) {
         if (strict) throw err;
         return [];
@@ -158,8 +595,10 @@ export function createOtakudesuProvider(fetchJson, { strict = false } = {}) {
 
     getGenres: async () => {
       try {
-        const res = await fetchJson(`${BASE_URL}${OTAKUDESU_ENDPOINTS.GENRE}`);
-        return res?.data || [];
+        const res = await fetchJson(
+          `${NARZ_ANIME_BASE}${OTAKUDESU_ENDPOINTS.GENRES}`,
+        );
+        return normalizeGenres(res?.data || []);
       } catch (err) {
         if (strict) throw err;
         return [];
@@ -169,16 +608,23 @@ export function createOtakudesuProvider(fetchJson, { strict = false } = {}) {
     getAnimeByGenre: async (slug, page = 1) => {
       try {
         const endpoint =
-          page === 1
-            ? `${OTAKUDESU_ENDPOINTS.GENRE}/${slug}`
-            : `${OTAKUDESU_ENDPOINTS.GENRE}/${slug}?page=${page}`;
+          page > 1
+            ? `${OTAKUDESU_ENDPOINTS.GENRES}/${encodeURIComponent(slug)}?page=${page}`
+            : `${OTAKUDESU_ENDPOINTS.GENRES}/${encodeURIComponent(slug)}`;
 
-        const res = await fetchJson(`${BASE_URL}${endpoint}`);
-        const data = res?.data?.animeList || res?.data || [];
+        const res = await fetchJson(`${NARZ_ANIME_BASE}${endpoint}`);
+        const d = res?.data || {};
+        const list =
+          d.anime ||
+          d.animeList ||
+          d.genreAnimeData ||
+          (Array.isArray(d) ? d : []);
 
         return {
-          data: OtakudesuProvider.normalizeList(data),
-          pagination: OtakudesuProvider.normalizePagination(res?.pagination),
+          data: OtakudesuProvider.normalizeList(list),
+          pagination: OtakudesuProvider.normalizePagination(
+            d.paginationData || d.pagination || res?.pagination,
+          ),
         };
       } catch (err) {
         if (strict) throw err;
@@ -190,26 +636,29 @@ export function createOtakudesuProvider(fetchJson, { strict = false } = {}) {
       if (!slug) return null;
       try {
         const res = await fetchJson(
-          `${BASE_URL}${OTAKUDESU_ENDPOINTS.BATCH}${slug}`,
+          `${NARZ_ANIME_BASE}${OTAKUDESU_ENDPOINTS.BATCH}${encodeURIComponent(slug)}`,
         );
-        return res?.data || null;
+        return normalizeBatch(res?.data, slug);
       } catch (err) {
         if (strict) throw err;
         return null;
       }
     },
 
-    // Pengganti server action fetchServerUrl di halaman episode.
-    // TTL 15 menit diambil otomatis dari ttl.js ("/anime/server/").
     getServerUrl: async (serverId) => {
       if (!serverId) return null;
-      if (String(serverId).startsWith("http")) return serverId;
+      const raw = String(serverId);
+      if (raw.startsWith("http")) return raw;
+
       try {
+        const [host, content] = raw.includes("|")
+          ? raw.split("|", 2)
+          : ["otakudesu.show", raw];
+
         const res = await fetchJson(
-          `${BASE_URL}${OTAKUDESU_ENDPOINTS.SERVER}${serverId}`,
+          `${NARZ_ANIME_BASE}${OTAKUDESU_ENDPOINTS.MIRROR}?content=${encodeURIComponent(content)}&host=${encodeURIComponent(host)}`,
         );
-        const url =
-          res?.data?.url || res?.url || (typeof res === "string" ? res : null);
+        const url = res?.data?.url || res?.url || null;
         return typeof url === "string" ? url : null;
       } catch (err) {
         if (strict) throw err;

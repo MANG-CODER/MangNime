@@ -3,10 +3,6 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 
-// Kotak error untuk halaman yang datanya diambil di browser.
-// Membedakan jenis error supaya pesannya berguna, dan untuk kasus rate limit
-// menampilkan hitungan mundur + mencoba lagi otomatis saat waktunya habis.
-
 function classify(error) {
   if (error?.emptyUpstream) return "empty";
   const status = error?.status;
@@ -33,13 +29,13 @@ const COPY = {
         /\s+/g,
         " ",
       ),
-    hint: "Biasanya sementara. Coba lagi beberapa menit lagi.",
+    hint: "Biasanya sementara. Coba lagi beberapa saat lagi.",
   },
   rate: {
     chip: "Rehat Sejenak",
     title: "Terlalu banyak request",
     body: (bucket) =>
-      `Jatah request ${bucket || "data"} kamu per menit sedang penuh. Tunggu sebentar, nanti dicoba lagi otomatis.`,
+      `Jatah request ${bucket || "data"} sedang penuh. Tunggu sebentar, nanti dicoba lagi otomatis.`,
     hint: null,
   },
   forbidden: {
@@ -66,7 +62,7 @@ const COPY = {
     chip: "Koneksi Terputus",
     title: "Tidak bisa terhubung ke server data",
     body: () => "Periksa koneksi internet kamu.",
-    hint: "Kalau koneksi normal, bisa jadi penyedia data sedang down atau memblokir jaringan kamu.",
+    hint: "Kalau koneksi normal, bisa jadi penyedia data sedang down atau terblokir ISP.",
   },
   notfound: {
     chip: "Tidak Ditemukan",
@@ -75,7 +71,7 @@ const COPY = {
     hint: null,
   },
   unknown: {
-    chip: "System Notice",
+    chip: "Pemberitahuan",
     title: "Gagal memuat data",
     body: () => "Terjadi kesalahan saat mengambil data. Silakan coba lagi.",
     hint: null,
@@ -89,7 +85,6 @@ export default function FetchError({ error, onRetry, compact = false }) {
   const [left, setLeft] = useState(Math.ceil(waitMs / 1000));
   const fired = useRef(false);
 
-  // Hitung mundur; saat habis, coba lagi otomatis (sekali per error).
   useEffect(() => {
     fired.current = false;
     if (!waitMs) {
@@ -110,7 +105,6 @@ export default function FetchError({ error, onRetry, compact = false }) {
       }
     }, 250);
     return () => clearInterval(timer);
-    // sengaja hanya bergantung pada `error`: satu hitung mundur per error
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [error]);
 
@@ -125,43 +119,45 @@ export default function FetchError({ error, onRetry, compact = false }) {
   return (
     <div
       className={`flex flex-col items-center justify-center ${
-        compact ? "py-10" : "py-20"
-      } text-[#AD9CA6] border border-[#F4B8C6]/15 rounded-3xl bg-[#211B24]/60 text-center px-4`}
+        compact ? "py-10" : "py-16"
+      } border border-subtle rounded-3xl bg-surface/85 text-center px-5 shadow-gfx-sm`}
     >
       <div className="max-w-md space-y-3">
         <span
-          className={`inline-flex px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider ${
+          className={`inline-flex px-3 py-1 rounded-full font-mono text-[10px] font-bold uppercase tracking-[0.16em] border ${
             warm
-              ? "bg-[#F7D6C4]/15 text-[#F7D6C4]"
-              : "bg-[#E88D9E]/15 text-[#E88D9E]"
+              ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30"
+              : "bg-accent/10 text-accent border-accent/30"
           }`}
         >
           {copy.chip}
         </span>
 
-        <h3 className="text-lg font-extrabold text-[#FDF6F7]">{copy.title}</h3>
+        <h3 className="text-lg font-extrabold text-ink">{copy.title}</h3>
 
-        <p className="text-xs leading-relaxed text-[#AD9CA6]">
+        <p className="text-xs leading-relaxed text-muted">
           {copy.body(error?.bucket)}
         </p>
 
         {copy.hint && (
-          <p className="text-xs leading-relaxed text-[#F4B8C6]">{copy.hint}</p>
-        )}
-
-        {kind === "rate" && left > 0 && (
-          <p className="text-xs font-bold text-[#F7D6C4]">
-            Mencoba lagi otomatis dalam {left} detik...
+          <p className="text-xs leading-relaxed text-ink/85 font-medium">
+            {copy.hint}
           </p>
         )}
 
-        <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+        {kind === "rate" && left > 0 && (
+          <p className="font-mono text-xs font-bold text-amber-600 dark:text-amber-400">
+            Mencoba otomatis dalam {left} detik...
+          </p>
+        )}
+
+        <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
           {onRetry && (
             <button
               type="button"
               onClick={onRetry}
               disabled={kind === "rate" && left > 0}
-              className="px-5 py-2 rounded-full bg-[#F4B8C6] hover:bg-[#f8c7d3] disabled:opacity-50 disabled:cursor-not-allowed text-[#161218] font-extrabold text-xs transition-all active:scale-95"
+              className="px-5 py-2.5 rounded-full bg-accent hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed text-accent-ink font-bold text-xs shadow-vogue-blush transition-all active:scale-95"
             >
               {kind === "rate" && left > 0
                 ? `Coba Lagi (${left})`
@@ -172,7 +168,7 @@ export default function FetchError({ error, onRetry, compact = false }) {
             <Link
               href="/"
               prefetch={false}
-              className="px-5 py-2 rounded-full bg-[#161218] hover:bg-[#2B232F] border border-[#F4B8C6]/25 text-[#F4B8C6] font-bold text-xs transition-all"
+              className="px-5 py-2.5 rounded-full bg-canvas hover:bg-tint border border-strong/70 text-ink font-bold text-xs transition-all"
             >
               Ke Beranda
             </Link>
@@ -180,7 +176,7 @@ export default function FetchError({ error, onRetry, compact = false }) {
         </div>
 
         {detail && (
-          <p className="text-[10px] uppercase tracking-widest text-[#AD9CA6]/60">
+          <p className="font-mono text-[10px] uppercase tracking-widest text-muted/70 pt-1">
             {detail}
           </p>
         )}

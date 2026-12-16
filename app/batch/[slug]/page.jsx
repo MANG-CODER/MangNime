@@ -8,7 +8,11 @@ export async function generateMetadata({ params }) {
   return { title: `Download Batch ${title} - MangNime` };
 }
 
-export default async function BatchPage({ params }) {
+export default async function BatchPage({ params, searchParams }) {
   const { slug } = await params;
-  return <BatchClient key={slug} slug={slug} />;
+  const resolvedSearch = await searchParams;
+  const animeSlugHint =
+    typeof resolvedSearch?.anime === "string" ? resolvedSearch.anime : "";
+
+  return <BatchClient key={slug} slug={slug} animeSlugHint={animeSlugHint} />;
 }

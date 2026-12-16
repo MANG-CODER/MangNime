@@ -11,39 +11,49 @@ export default function GenreGrid() {
     [],
   );
 
-  const genreList = (data?.genreList || [])
-    .map((genre) => ({ title: genre.title, genreId: genre.genreId }))
+  const rawList = Array.isArray(data) ? data : data?.genreList || [];
+  const genreList = rawList
+    .map((genre) => ({
+      title: genre.title || genre.name || "Unknown",
+      genreId: genre.genreId || genre.slug || "",
+    }))
+    .filter((g) => g.genreId)
     .sort((a, b) => a.title.localeCompare(b.title));
 
   if (loading) {
     return (
-      <div className="flex flex-col items-center justify-center py-20 text-[#F4B8C6]">
-        <span className="w-9 h-9 border-[3px] border-[#F4B8C6] border-t-transparent rounded-full animate-spin mb-4" />
-        <p className="text-xs text-[#AD9CA6]">Memuat data genre...</p>
+      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+        {Array.from({ length: 15 }).map((_, i) => (
+          <div
+            key={i}
+            className="h-12 rounded-2xl bg-surface border border-subtle animate-pulse"
+          />
+        ))}
       </div>
     );
   }
   if (error) return <FetchError error={error} onRetry={retry} />;
   if (genreList.length === 0) {
     return (
-      <div className="text-center py-16 text-[#AD9CA6] text-sm">
+      <div className="text-center py-14 text-muted text-xs border border-subtle rounded-3xl bg-surface/70">
         Daftar genre belum tersedia.
       </div>
     );
   }
 
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5">
-      {genreList.map((genre, idx) => (
+    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5 sm:gap-3">
+      {genreList.map((genre) => (
         <Link
           href={`/genre/${genre.genreId}`}
-          key={idx}
-          className="group bg-[#211B24]/90 border border-[#F4B8C6]/15 hover:border-[#F4B8C6]/50 hover:bg-[#28202C] rounded-2xl px-4 py-4 flex items-center justify-between shadow-vogue-card hover:-translate-y-0.5 transition-all"
+          key={genre.genreId}
+          prefetch={false}
+          className="group bg-surface hover:bg-tint/70 border border-subtle hover:border-strong rounded-2xl px-4 py-3.5 flex items-center justify-between gap-2 shadow-gfx-sm active:scale-[0.98] transition-all"
         >
-          <span className="font-bold text-xs md:text-sm text-[#FDF6F7] group-hover:text-[#F4B8C6] transition-colors truncate pr-2">
+          <span className="font-bold text-xs md:text-sm text-ink group-hover:text-accent transition-colors truncate">
             {genre.title}
           </span>
-          <span className="w-6 h-6 rounded-full bg-[#161218] group-hover:bg-[#F4B8C6] text-[#AD9CA6] group-hover:text-[#161218] flex items-center justify-center text-xs transition-all shrink-0">
+          <span className="text-muted group-hover:text-accent group-hover:translate-x-0.5 transition-all text-xs shrink-0">
             &rarr;
           </span>
         </Link>

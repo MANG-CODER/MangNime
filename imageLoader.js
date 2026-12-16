@@ -1,55 +1,28 @@
 export default function animeImageLoader({ src, width, quality }) {
+  // Domain yang tidak perlu/tidak cocok lewat wsrv.nl
   const bypassDomains = [
-    "alqanime.net",
-    "otakudesu.blog",
-    "cdn.alqanime.net",
-    "otakudesu.cloud",
-    "komikcast.com",
-    "v2.komikcast.fit",
-    "cdn.komikcast.com",
     "placehold.co",
-    "komiku.id",
-    "cdn.komiku.id",
-    "storage.googleapis.com",
-    "thumbnail.komiku.org",
-    "thumbnail.komiku.to",
-    "img.komiku.org",
-    "komiku.to",
-    "komiku.org",
-    "sankavollerei.web.id",
-    "assets.shngm.id",
-    "shinigami.id",
-    "shinigami.moe",
-    "omcqdhcnlykcjpxbkwpl.supabase.co",
+    "giphy.com", // GIF animasi bakal freeze kalau dikonversi ke WebP statis
+    "image.tmdb.org", // TMDB sudah punya endpoint ukuran /w500 sendiri
     "lh3.googleusercontent.com",
-    "giphy.com",
+    "omcqdhcnlykcjpxbkwpl.supabase.co",
   ];
 
-  const wsrvDomains = ["sv1.imgkc1.my.id", "minio.imgkc1.my.id"];
-
-  // 1. Tangani gambar aset lokal
-  if (src.startsWith("/")) {
+  // Aset lokal di /public
+  if (!src || src.startsWith("/")) {
     return src;
   }
 
   const isBypass = bypassDomains.some((domain) => src.includes(domain));
-  const isWsrv = wsrvDomains.some((domain) => src.includes(domain));
-
-  // 2. Tangani domain yang butuh proxy wsrv.nl
-  if (isWsrv) {
-    const cleanSrc = src.replace(/^https?:\/\//, "");
-    return `https://wsrv.nl/?url=${encodeURIComponent(cleanSrc)}&w=${width}&q=${quality || 75}&output=webp`;
-  }
-
-  // 3. Tangani domain bypass
   if (isBypass) {
     return src;
   }
 
-  // 4. FALLBACK AMAN: Jika ada link dari luar yang tidak terdaftar,
+  // Downscale + convert ke WebP via wsrv.nl (berlaku untuk poster anime & signed coverProxy komik)
   if (src.startsWith("http")) {
-    const cleanSrc = src.replace(/^https?:\/\//, "");
-    return `https://wsrv.nl/?url=${encodeURIComponent(cleanSrc)}&w=${width}&q=${quality || 75}&output=webp`;
+    const safeWidth = Math.min(Number(width) || 400, 768);
+    const safeQuality = Number(quality) || 90;
+    return `https://wsrv.nl/?url=${encodeURIComponent(src)}&w=${safeWidth}&q=${safeQuality}&output=webp&we`;
   }
 
   return src;

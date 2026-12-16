@@ -2,26 +2,34 @@ import { NextResponse } from "next/server";
 
 const rateLimitMap = new Map();
 
-// 🔧 true = seluruh website dalam maintenance
+// true = seluruh website dalam maintenance
 const MAINTENANCE_MODE = false;
 
 // 1. Hanya izinkan bot mesin pencari utama untuk SEO (Google & Bing)
-// Catatan: GoogleOther & YandexBot dihapus karena sering nyepam request tanpa bantu ranking Google Search
 const GOOD_BOTS = /googlebot|google-inspectiontool|bingbot/i;
 
-// 2. Tangkap SEMUA jenis bot/crawler/scraper/AI (termasuk yang mengandung kata "bot" seperti Reflectionbot)
+// 2. Tangkap SEMUA jenis bot/crawler/scraper/AI
 const ALL_BOTS_AND_SCRAPERS =
   /bot|crawler|spider|crawling|scraper|reflection|claude|anthropic|gpt|chatgpt|oai-search|perplexity|meta-externalagent|facebookexternalhit|facebot|ccbot|headless|google-extended|googleother|bytespider|tiktokspider|amazonbot|applebot|petalbot|ahrefs|semrush|mj12bot|dotbot|blexbot|yandex|baiduspider|duckduckbot|slurp|meta-webindexer|diffbot|imagesift|youbot|scrapy|python|curl|wget|urllib|axios|go-http-client|node-fetch|undici|httpie|postman/i;
+
+const WHITELISTED_IPS = new Set([
+  "127.0.0.1",
+  "::1",
+  ...(process.env.WHITELISTED_IPS || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean),
+]);
+
 // 3. Route berat yang memicu request ke Proxy API (Episode, Batch, Chapter Komik)
-// Bot SEO (Googlebot/Bingbot) TIDAK BOLEH masuk ke route ini agar proxy tidak kena ban
 function isHeavyProxyRoute(pathname) {
   return (
     pathname.includes("/episode") ||
     pathname.includes("/batch") ||
     pathname.includes("/watch") ||
     pathname.startsWith("/api/") ||
-    /^\/anime\/[^/]+\/[^/]+/.test(pathname) || // Contoh: /anime/[slug]/[episode]
-    (/^\/komik\/[^/]+\/[^/]+/.test(pathname) && // Contoh: /komik/[slug]/[chapter] (kecuali /komik/genre/*)
+    /^\/anime\/[^/]+\/[^/]+/.test(pathname) ||
+    (/^\/komik\/[^/]+\/[^/]+/.test(pathname) &&
       !pathname.startsWith("/komik/genre/"))
   );
 }
@@ -30,10 +38,7 @@ export function proxy(request) {
   const pathname = request.nextUrl.pathname;
   const userAgent = request.headers.get("user-agent") || "";
 
-  // =========================================================
   // 0. BYPASS MUTLAK: SITEMAP, ROBOTS.TXT, & ASET STATIS
-  // (Agar Googlebot & GSC Inspection Tool tidak pernah terhalang)
-  // =========================================================
   if (
     pathname === "/sitemap.xml" ||
     pathname === "/sitemap-index.xml" ||
@@ -48,30 +53,21 @@ export function proxy(request) {
     return NextResponse.next();
   }
 
-  // =========================================================
   // 1. MAINTENANCE MODE
-  // =========================================================
   if (MAINTENANCE_MODE && pathname !== "/maintenance") {
     return NextResponse.redirect(new URL("/maintenance", request.url));
   }
 
-  // =========================================================
-  // 2. PROTEKSI ANTI-BOT & CRAWLER (PRIORITAS TERTINGGI)
-  // =========================================================
-  // Blokir request yang tidak punya User-Agent sama sekali (biasanya script bot)
+  // 2. PROTEKSI ANTI-BOT & CRAWLER
   if (!userAgent || userAgent.trim().length < 10) {
     return new NextResponse(null, { status: 403 });
   }
 
-  // Cek apakah User-Agent terindikasi sebagai Bot / Scraper
   if (ALL_BOTS_AND_SCRAPERS.test(userAgent)) {
-    // A. Jika BUKAN Googlebot/Bingbot (misal Reflectionbot, ClaudeBot, dll) -> BLOKIR TOTAL!
     if (!GOOD_BOTS.test(userAgent)) {
       return new NextResponse(null, { status: 403 });
     }
 
-    // B. Jika Googlebot/Bingbot mencoba masuk ke halaman Episode/Batch/Chapter -> BLOKIR!
-    // (Cukup biarkan Google mengindeks halaman Home, Genre, dan Detail Sinopsis Anime/Komik saja)
     if (isHeavyProxyRoute(pathname)) {
       return new NextResponse("Crawling episode/chapter routes is disallowed", {
         status: 403,
@@ -79,26 +75,21 @@ export function proxy(request) {
       });
     }
 
-    // C. Googlebot/Bingbot di halaman aman (Home, Detail Anime/Komik, Genre) -> IZINKAN
     return NextResponse.next();
   }
 
-  // =========================================================
   // 3. WHITELIST & PREFETCH (HANYA UNTUK USER MANUSIA)
-  // =========================================================
-  // Ambil IP asli paling depan jika lewat proxy/Cloudflare
+  const cfIp = request.headers.get("cf-connecting-ip");
   const rawForwarded = request.headers.get("x-forwarded-for");
   const ip =
+    (cfIp && cfIp.trim()) ||
     request.ip ||
     (rawForwarded ? rawForwarded.split(",")[0].trim() : "unknown");
 
-  // Whitelist IP Developer
-  const whitelistedIps = ["125.160.210.25", "127.0.0.1", "::1"];
-  if (whitelistedIps.includes(ip)) {
+  if (WHITELISTED_IPS.has(ip)) {
     return NextResponse.next();
   }
 
-  // Bypass Next.js Prefetch (setelah dipastikan bukan bot di tahap 2)
   const isPrefetch =
     request.headers.get("next-router-prefetch") === "1" ||
     request.headers.get("purpose") === "prefetch";
@@ -107,16 +98,13 @@ export function proxy(request) {
     return NextResponse.next();
   }
 
-  // =========================================================
-  // 4. RATE LIMITING (UNTUK MENCEGAH SPAM DARI BROWSER/FAKE UA)
-  // =========================================================
+  // 4. RATE LIMITING
   const LIMIT = 40;
   const TIME_WINDOW_MS = 60 * 1000;
 
   if (ip !== "unknown") {
     const currentTime = Date.now();
 
-    // Bersihkan map jika sudah terlalu besar agar tidak bocor memori
     if (rateLimitMap.size > 5000) {
       rateLimitMap.clear();
     }
@@ -148,6 +136,7 @@ export function proxy(request) {
           status: 429,
           headers: {
             "Content-Type": "application/json",
+            "Cache-Control": "no-store",
           },
         },
       );

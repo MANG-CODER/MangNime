@@ -1,30 +1,40 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import Image from "next/image";
-import ScrollReveal from "@/components/ui/ScrollReveal";
+import Link from "next/link";
 import Button from "@/components/ui/Button";
 import KomikActionButtons from "@/components/komik/KomikActionButtons";
 import CommentSection from "@/components/ui/CommentSection";
 import BackButton from "@/components/ui/BackButton";
-import LastReadButton from "@/components/komik/LastReadButton";
 import RecommendationSidebar from "@/components/ui/RecommendationSidebar";
 import ChapterListInfinite from "@/components/komik/ChapterListInfinite";
 import FetchError from "@/components/ui/FetchError";
 import { KomikClient } from "@/services/komikApi.client";
 import { useProvider } from "@/hooks/useProvider";
 
+const FALLBACK_COVER =
+  "https://placehold.co/400x600/F8E8EA/7A646D?text=No+Cover";
+
+function toGenreSlug(name = "") {
+  return String(name)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/(^-|-$)/g, "");
+}
+
 function DetailSkeleton() {
   return (
-    <div className="min-h-screen bg-[#161218] pb-20">
-      <div className="container mx-auto px-4 md:px-8 max-w-[1280px] pt-10 md:pt-14 animate-pulse">
-        <div className="flex flex-col md:flex-row gap-8 lg:gap-12 md:items-start">
-          <div className="w-56 sm:w-64 md:w-72 lg:w-80 flex-shrink-0 mx-auto md:mx-0 aspect-[2/3] rounded-[24px] bg-[#211B24] border border-[#F4B8C6]/10" />
+    <div className="min-h-screen pb-16">
+      <div className="container mx-auto px-4 md:px-8 max-w-[1280px] pt-6 md:pt-10 animate-pulse space-y-8">
+        <div className="h-9 w-28 rounded-full bg-surface border border-subtle" />
+        <div className="flex flex-col md:flex-row gap-7 lg:gap-12 md:items-start">
+          <div className="w-48 sm:w-60 md:w-72 shrink-0 mx-auto md:mx-0 aspect-[2/3] rounded-3xl bg-surface border border-subtle" />
           <div className="flex-1 w-full space-y-4">
-            <div className="h-4 w-40 rounded bg-[#211B24]" />
-            <div className="h-12 w-3/4 rounded bg-[#211B24]" />
-            <div className="h-8 w-1/2 rounded-full bg-[#211B24]" />
-            <div className="h-24 w-full rounded-3xl bg-[#211B24]" />
+            <div className="h-3.5 w-32 rounded bg-surface" />
+            <div className="h-10 w-3/4 rounded bg-surface" />
+            <div className="h-7 w-1/2 rounded-full bg-surface" />
+            <div className="h-12 w-64 rounded-full bg-surface" />
           </div>
         </div>
       </div>
@@ -40,7 +50,6 @@ export default function KomikDetailClient({ slug }) {
     retry,
   } = useProvider(() => KomikClient.getDetail(slug), [slug]);
 
-  // Rekomendasi cuma pelengkap: request terpisah, kalau gagal sidebar kosong (halaman tetap jalan).
   const reco = useProvider(
     () =>
       KomikClient.getLatest(1)
@@ -48,40 +57,41 @@ export default function KomikDetailClient({ slug }) {
         .catch(() => []),
     [],
   );
+
+  const [coverBypass, setCoverBypass] = useState(false);
+
+  useEffect(() => {
+    setCoverBypass(false);
+  }, [slug]);
+
+  useEffect(() => {
+    if (komik?.title) {
+      document.title = `${komik.title} Baca Online | MangNime`;
+    }
+  }, [komik?.title]);
+
   const recommendations = (reco.data || [])
     .filter((item) => item.slug !== slug)
     .slice(0, 6);
 
-  // Judul tab (pengganti generateMetadata yang dulu fetch di server)
-  useEffect(() => {
-    if (komik?.title) document.title = `${komik.title} Baca Online | MangNime`;
-  }, [komik?.title]);
-
   if (loading) return <DetailSkeleton />;
   if (error && error.status !== 404) {
-    return <FetchError error={error} onRetry={retry} />;
+    return (
+      <div className="container mx-auto px-4 md:px-8 max-w-[1280px] pt-8">
+        <FetchError error={error} onRetry={retry} />
+      </div>
+    );
   }
 
   if (!komik) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[70vh] text-center space-y-5 px-4 animate-fade-in">
-        <div className="relative w-56 h-56">
-          <Image
-            src="/img/404icon.svg"
-            alt="Komik Tidak Ditemukan"
-            fill
-            className="object-contain"
-            priority
-          />
-        </div>
-        <div className="space-y-2">
-          <h1 className="font-serif italic text-7xl font-bold text-[#F4B8C6]">
-            404
-          </h1>
-          <h2 className="text-2xl font-extrabold text-[#FDF6F7]">
-            Komik Tidak Ditemukan
-          </h2>
-        </div>
+      <div className="flex flex-col items-center justify-center min-h-[65vh] text-center space-y-4 px-4 animate-fade-in">
+        <h1 className="font-serif italic text-6xl md:text-7xl font-bold text-accent">
+          404
+        </h1>
+        <h2 className="text-xl md:text-2xl font-extrabold text-ink">
+          Komik Tidak Ditemukan
+        </h2>
         <Button href="/" variant="primary" size="md">
           Kembali ke Beranda
         </Button>
@@ -92,101 +102,108 @@ export default function KomikDetailClient({ slug }) {
   const chapters = komik.chapters || [];
   const firstChapter =
     chapters.length > 0 ? chapters[chapters.length - 1] : null;
+  const coverSrc = komik.image || FALLBACK_COVER;
 
   return (
-    <div className="min-h-screen bg-[#161218] pb-20 relative animate-fade-in">
-      {/* AMBIENT BACKDROP */}
-      <div className="absolute top-0 left-0 w-full h-[460px] md:h-[560px] z-0 overflow-hidden">
+    <div className="min-h-screen pb-16 relative animate-fade-in">
+      {/* 1. AMBIENT SOFT HERO BACKDROP */}
+      <div className="absolute top-0 left-0 w-full h-[380px] md:h-[480px] z-0 overflow-hidden pointer-events-none">
         <Image
-          src={komik.image}
-          alt="Background"
+          src={coverSrc}
+          alt=""
           fill
-          unoptimized
-          className="object-cover opacity-25 blur-[45px] scale-125 origin-top"
+          sizes="160px"
+          className="object-cover opacity-[0.14] dark:opacity-[0.22] blur-3xl scale-125 origin-top"
           priority
         />
-        <div className="absolute inset-0 bg-gradient-to-b from-[#161218]/20 via-[#161218]/85 to-[#161218] translate-y-[1px]" />
+        <div className="absolute inset-0 bg-gradient-to-b from-surface/50 via-canvas/85 to-canvas" />
       </div>
 
-      {/* HERO CONTENT */}
-      <div className="container mx-auto px-4 md:px-8 max-w-[1280px] pt-10 md:pt-14 relative z-10">
+      {/* 2. MAIN HERO HEADER */}
+      <div className="container mx-auto px-4 md:px-8 max-w-[1280px] pt-6 md:pt-10 relative z-10">
         <BackButton />
 
-        <div className="flex flex-col md:flex-row gap-8 lg:gap-12 md:items-start mt-2">
+        <div className="flex flex-col md:flex-row gap-7 lg:gap-12 md:items-start">
           {/* COVER POSTER */}
-          <div className="w-56 sm:w-64 md:w-72 lg:w-80 flex-shrink-0 mx-auto md:mx-0 relative">
-            <div className="absolute inset-0 translate-x-2.5 translate-y-2.5 rounded-[26px] border border-[#B8C4D4]/25 bg-[#211B24]/40 pointer-events-none hidden sm:block" />
-            <div className="relative aspect-[2/3] w-full rounded-[24px] overflow-hidden shadow-vogue-card ring-1 ring-[#F4B8C6]/30 bg-[#211B24]">
+          <div className="w-48 sm:w-60 md:w-72 shrink-0 mx-auto md:mx-0 relative">
+            <div className="hidden sm:block absolute inset-0 translate-x-2.5 translate-y-2.5 rounded-3xl bg-tint border border-subtle pointer-events-none" />
+            <div className="relative aspect-[2/3] w-full rounded-3xl overflow-hidden shadow-gfx-md border border-subtle bg-surface">
               <Image
-                src={komik.image}
+                src={coverSrc}
                 alt={komik.title}
                 fill
-                unoptimized
+                unoptimized={coverBypass}
+                onError={() => setCoverBypass(true)}
                 className="object-cover"
-                sizes="(max-width: 768px) 240px, 320px"
+                sizes="(max-width: 768px) 220px, 300px"
                 priority
               />
-              <div className="absolute inset-2.5 rounded-[16px] border border-white/15 pointer-events-none" />
               {komik.type && (
-                <div className="absolute top-4 left-4 bg-[#161218]/85 backdrop-blur-md border border-[#B8C4D4]/40 text-[#B8C4D4] text-[11px] font-extrabold tracking-wider px-3 py-1 rounded-full uppercase">
+                <div className="absolute top-3 left-3 bg-surface/90 backdrop-blur-sm border border-subtle text-accent font-mono text-[10px] font-bold uppercase px-2.5 py-1 rounded-full">
                   {komik.type}
                 </div>
               )}
             </div>
           </div>
 
-          {/* METADATA KOMIK */}
-          <div className="flex-1 w-full text-center md:text-left flex flex-col items-center md:items-start">
-            <span className="font-serif italic text-xs md:text-sm text-[#B8C4D4] mb-1.5">
-              MangNime Reading Room
+          {/* METADATA & ACTIONS */}
+          <div className="flex-1 min-w-0 w-full text-center md:text-left flex flex-col items-center md:items-start">
+            <span className="font-mono text-[10px] md:text-[11px] font-bold uppercase tracking-[0.16em] text-accent mb-2">
+              02 // Reading Room
             </span>
-            <h1 className="text-3xl md:text-5xl lg:text-6xl font-extrabold text-[#FDF6F7] leading-[1.1] tracking-tight mb-5">
+
+            <h1 className="text-2xl sm:text-4xl md:text-5xl font-extrabold text-ink leading-[1.12] tracking-tight mb-4">
               {komik.title}
             </h1>
 
-            <div className="flex flex-wrap items-center justify-center md:justify-start gap-2.5">
+            {/* Metadata Pills */}
+            <div className="flex flex-wrap items-center justify-center md:justify-start gap-2">
               {komik.score && komik.score !== "?" && (
-                <span className="flex items-center gap-1.5 bg-[#F4B8C6]/15 text-[#F7D6C4] border border-[#F4B8C6]/35 px-3.5 py-1.5 rounded-full text-xs font-extrabold">
+                <span className="inline-flex items-center gap-1 bg-ink text-canvas font-mono text-xs font-bold px-3 py-1 rounded-full">
                   ★ {komik.score}
                 </span>
               )}
               {komik.status && (
                 <span
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider border ${
+                  className={`px-3 py-1 rounded-full font-mono text-[11px] font-bold uppercase tracking-wider border inline-flex items-center gap-1.5 ${
                     komik.status?.toLowerCase() === "ongoing"
-                      ? "bg-[#F4B8C6]/15 text-[#F4B8C6] border-[#F4B8C6]/35"
-                      : "bg-[#B8C4D4]/15 text-[#B8C4D4] border-[#B8C4D4]/35"
+                      ? "bg-tint dark:bg-accent/15 text-accent border-subtle"
+                      : "bg-surface text-ink border-subtle"
                   }`}
                 >
+                  <span className="w-1.5 h-1.5 rounded-full bg-current" />
                   {komik.status}
                 </span>
               )}
-              <span className="bg-[#211B24] text-[#FDF6F7] border border-[#F4B8C6]/20 px-3.5 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider">
-                {komik.chaptersPagination?.totalRecord || chapters.length}{" "}
-                Chapter
+              <span className="bg-surface text-ink border border-subtle px-3 py-1 rounded-full font-mono text-[11px] font-bold">
+                {komik.chaptersPagination?.totalRecord || chapters.length} CH
               </span>
               {komik.author && komik.author !== "-" && (
-                <span className="text-[#AD9CA6] text-xs font-semibold px-3 py-1.5 border-l border-[#F4B8C6]/20">
+                <span className="text-muted text-xs font-medium px-2 py-1">
                   Author:{" "}
-                  <strong className="text-[#FDF6F7]">{komik.author}</strong>
+                  <strong className="text-ink font-bold">{komik.author}</strong>
                 </span>
               )}
             </div>
 
-            <div className="flex flex-wrap justify-center md:justify-start gap-2 mt-5">
-              {komik.genres?.map((genreName, idx) => (
-                <span
-                  key={idx}
-                  className="text-[11px] font-bold uppercase tracking-wider px-3.5 py-1.5 bg-[#211B24] text-[#AD9CA6] border border-[#F4B8C6]/20 rounded-full"
-                >
-                  {genreName}
-                </span>
-              ))}
-            </div>
-
-            <div className="mt-5 flex justify-center md:justify-start">
-              <LastReadButton slug={slug} />
-            </div>
+            {/* GENRES */}
+            {komik.genres?.length > 0 && (
+              <div className="flex flex-wrap justify-center md:justify-start gap-1.5 mt-4">
+                {komik.genres.map((genreName, idx) => {
+                  const gSlug = toGenreSlug(genreName);
+                  return (
+                    <Link
+                      key={gSlug || idx}
+                      href={`/komik/genre/${gSlug}`}
+                      prefetch={false}
+                      className="text-[11px] font-bold px-3 py-1 bg-surface hover:bg-tint text-muted hover:text-accent border border-subtle rounded-full transition-colors"
+                    >
+                      {genreName}
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
 
             <KomikActionButtons
               komik={komik}
@@ -197,70 +214,52 @@ export default function KomikDetailClient({ slug }) {
         </div>
       </div>
 
-      {/* LOWER CONTENT: SINOPSIS, CHAPTERS & SIDEBAR */}
-      <div className="container mx-auto max-w-[1280px] px-4 md:px-8 pt-16 md:pt-20 relative z-10">
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-10 lg:gap-12">
-          <div className="lg:col-span-2 space-y-12">
-            <ScrollReveal>
-              <section>
-                <div className="flex items-center gap-3 mb-5 pb-3 border-b border-[#F4B8C6]/15">
-                  <span className="p-2 rounded-xl bg-[#211B24] border border-[#F4B8C6]/25 text-[#F4B8C6]">
-                    <svg
-                      className="w-4 h-4"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      stroke="currentColor"
-                      strokeWidth={2}
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M4 6h16M4 12h16M4 18h7"
-                      />
-                    </svg>
+      {/* 3. LOWER CONTENT: SINOPSIS, CHAPTERS & SIDEBAR */}
+      <div className="container mx-auto max-w-[1280px] px-4 md:px-8 pt-12 md:pt-16 relative z-10">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 lg:gap-10">
+          <div className="lg:col-span-2 space-y-10 min-w-0">
+            {/* SINOPSIS */}
+            <section className="space-y-4">
+              <div className="flex items-baseline gap-2.5 pb-3 border-b border-subtle">
+                <span className="font-mono text-[11px] font-bold text-accent">
+                  01
+                </span>
+                <h2 className="text-xl md:text-2xl font-extrabold text-ink tracking-tight">
+                  Sinopsis{" "}
+                  <span className="font-serif italic font-normal text-accent">
+                    Cerita
                   </span>
-                  <h2 className="text-2xl md:text-3xl font-extrabold text-[#FDF6F7]">
-                    Sinopsis{" "}
-                    <span className="font-serif italic font-normal text-[#F4B8C6]">
-                      Cerita
-                    </span>
-                  </h2>
-                </div>
-                <div className="bg-[#211B24]/80 border border-[#F4B8C6]/15 p-6 md:p-8 rounded-[28px] text-[#FDF6F7]/85 leading-relaxed whitespace-pre-line text-sm md:text-[15px] shadow-vogue-card">
-                  {komik.synopsis || "Sinopsis tidak tersedia."}
-                </div>
-              </section>
-            </ScrollReveal>
+                </h2>
+              </div>
+              <div className="bg-surface/90 border border-subtle p-5 md:p-7 rounded-3xl text-ink/85 leading-relaxed whitespace-pre-line text-sm md:text-[15px] shadow-gfx-sm">
+                {komik.synopsis || "Sinopsis tidak tersedia."}
+              </div>
+            </section>
 
-            {/* DAFTAR CHAPTER DENGAN INFINITE SCROLL & LAZY FETCH */}
-            <ScrollReveal>
-              <ChapterListInfinite
-                komikSlug={slug}
-                mangaId={komik.mangaId || komik.slug}
-                initialChapters={chapters}
-                pagination={komik.chaptersPagination}
-              />
-            </ScrollReveal>
+            {/* WINDOWED CHAPTER LIST */}
+            <ChapterListInfinite
+              komikSlug={slug}
+              mangaId={komik.mangaId || komik.slug}
+              initialChapters={chapters}
+              pagination={komik.chaptersPagination}
+            />
           </div>
 
-          {/* REKOMENDASI KOMIK SIDEBAR */}
+          {/* REKOMENDASI SIDEBAR */}
           <div className="lg:col-span-1">
-            <ScrollReveal>
-              <RecommendationSidebar
-                items={recommendations}
-                type="komik"
-                title="Komik"
-                subtitle="Trending Reads"
-              />
-            </ScrollReveal>
+            <RecommendationSidebar
+              items={recommendations}
+              type="komik"
+              title="Komik"
+              subtitle="Trending Reads"
+            />
           </div>
         </div>
       </div>
 
-      <div className="container mx-auto max-w-[1280px] px-4 md:px-8 mt-16 relative z-10">
-        <ScrollReveal>
-          <CommentSection topicId={`komik-${slug}`} title="Diskusi Komik" />
-        </ScrollReveal>
+      {/* 4. DISKUSI */}
+      <div className="container mx-auto max-w-[1280px] px-4 md:px-8 relative z-10">
+        <CommentSection topicId={`komik-${slug}`} title="Diskusi Komik" />
       </div>
     </div>
   );

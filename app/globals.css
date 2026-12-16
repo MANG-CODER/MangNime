@@ -1,43 +1,273 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: rgb(var(--rgb-border-subtle));
+  }
+}
 
+/* =========================================================
+   1. LIGHT MODE — WARM SAKURA PAPER (SURFACE = SNOW)
+   ========================================================= */
 :root {
+  color-scheme: light;
+
+  --cotton-rose: #d9babf;
+  --soft-blush: #f7dde0;
+  --lavender-blush: #f8e8ea;
+  --soft-blush-2: #ead9dc;
+  --snow: #fdfafa;
+
+  --rgb-canvas: 245 233 236; /* #F5E9EC — Warm Lavender Blush */
+  --rgb-surface: 253 250 250; /* #FDFAFA — Snow (Elevated Card/Panel) */
+  --rgb-tint: 247 221 224; /* #F7DDE0 — Soft Blush (Hover/Highlight) */
+  --rgb-border-subtle: 234 217 220; /* #EAD9DC — Soft Blush 2 */
+  --rgb-border-strong: 217 186 191; /* #D9BABF — Cotton Rose */
+
+  --rgb-ink: 34 23 28; /* #22171C — Deep Plum Charcoal */
+  --rgb-muted: 122 98 108; /* #7A626C — Muted Rose Grey */
+  --rgb-accent: 207 74 108; /* #CF4A6C — Vibrant Sakura Rose */
+  --rgb-accent-ink: 253 250 250;
+  --rgb-accent-soft: 186 135 147;
+  --rgb-shadow: 102 58 72;
+}
+
+/* =========================================================
+   2. DARK MODE — WARM SAKURA ROSE-CHARCOAL (ZERO PURPLE TINT)
+   ========================================================= */
+.dark {
   color-scheme: dark;
+
+  --rgb-canvas: 18 13 16; /* #120D10 — Deep Warm Obsidian */
+  --rgb-surface: 30 23 27; /* #1E171B — Elevated Rose-Charcoal Card */
+  --rgb-tint: 42 32 37; /* #292025 — Interactive Blush-Charcoal */
+  --rgb-border-subtle: 54 41 48; /* #362930 — Crisp Rose-Charcoal Hairline */
+  --rgb-border-strong: 82 63 72; /* #523F48 — Cotton-Rose Dark Border */
+
+  --rgb-ink: 251 243 245; /* #FBF3F5 — Warm Snow White */
+  --rgb-muted: 178 158 165; /* #B29EA5 — Dusty Rose Grey */
+  --rgb-accent: 242 120 152; /* #F27898 — Sakura Rose */
+  --rgb-accent-ink: 22 14 18; /* #160E12 — Deep Charcoal Ink on Accent */
+  --rgb-accent-soft: 217 186 191; /* #D9BABF — Cotton Rose */
+  --rgb-shadow: 5 3 4;
+}
+
+/* =========================================================
+   3. ANTI-OVERFLOW & BASE SURFACE
+   ========================================================= */
+html {
+  overflow-x: clip;
+  max-width: 100%;
+  overscroll-behavior-x: none;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
 }
 
 body {
-  background-color: #161218;
-  background-image: 
-    radial-gradient(circle at 12% 8%, rgba(244, 184, 198, 0.07) 0%, transparent 38%),
-    radial-gradient(circle at 88% 22%, rgba(232, 141, 158, 0.05) 0%, transparent 42%),
-    radial-gradient(circle at 50% 95%, rgba(184, 196, 212, 0.04) 0%, transparent 40%);
-  color: #FDF6F7;
+  overflow-x: clip;
+  max-width: 100%;
+  min-height: 100dvh;
+  background-color: rgb(var(--rgb-canvas));
+  color: rgb(var(--rgb-ink));
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  background-image:
+    radial-gradient(
+      95% 460px at 15% -60px,
+      rgb(var(--rgb-tint) / 0.85) 0%,
+      transparent 65%
+    ),
+    radial-gradient(
+      75% 420px at 90% 10%,
+      rgb(var(--rgb-surface) / 0.7) 0%,
+      transparent 70%
+    );
+  background-repeat: no-repeat;
 }
 
-.text-stroke-vogue {
-  -webkit-text-stroke: 1px rgba(244, 184, 198, 0.18);
-  color: transparent;
+.dark body {
+  background-image:
+    radial-gradient(
+      95% 420px at 16% -70px,
+      rgb(var(--rgb-accent) / 0.08) 0%,
+      transparent 65%
+    ),
+    radial-gradient(
+      80% 360px at 88% 8%,
+      rgb(var(--rgb-tint) / 0.45) 0%,
+      transparent 70%
+    );
+  background-repeat: no-repeat;
 }
 
+img,
+svg,
+video,
+iframe {
+  max-width: 100%;
+}
+
+/* =========================================================
+   4. HERO & TACTILE BUTTON MOTION
+   ========================================================= */
+@keyframes hero-stagger-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+    filter: blur(2px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    filter: blur(0);
+  }
+}
+
+.hero-stagger {
+  opacity: 0;
+  animation: hero-stagger-in 380ms cubic-bezier(0.22, 1, 0.36, 1)
+    var(--stagger-delay, 0ms) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes hero-progress-fill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.hero-progress {
+  transform-origin: left center;
+  animation: hero-progress-fill 7s linear forwards;
+}
+
+@keyframes tactile-pop {
+  0% {
+    transform: scale(0.92);
+  }
+  45% {
+    transform: scale(1.06);
+  }
+  75% {
+    transform: scale(0.985);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.animate-tactile-pop {
+  animation: tactile-pop 380ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes confirm-ring-burst {
+  0% {
+    opacity: 0.7;
+    transform: scale(0.92);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.22, 1.55);
+  }
+}
+
+.animate-confirm-ring {
+  animation: confirm-ring-burst 460ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes icon-spring-pop {
+  0% {
+    transform: scale(0.55) rotate(-14deg);
+  }
+  55% {
+    transform: scale(1.2) rotate(5deg);
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+.animate-icon-spring {
+  animation: icon-spring-pop 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes sheet-spring-up {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 20px, 0) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.animate-sheet-up {
+  animation: sheet-spring-up 300ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* =========================================================
+   5. THEME TRANSITION: RADIAL WIPE (ZERO BLUR / ZERO FLASH)
+   ========================================================= */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
+  animation: theme-radial-reveal 440ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes theme-radial-reveal {
+  from {
+    clip-path: circle(0px at var(--theme-x, 50%) var(--theme-y, 0%));
+  }
+  to {
+    clip-path: circle(
+      var(--theme-r, 150vmax) at var(--theme-x, 50%) var(--theme-y, 0%)
+    );
+  }
+}
+
+html[data-theme-wave="1"] *,
+html[data-theme-wave="1"] *::before,
+html[data-theme-wave="1"] *::after {
+  transition-property: transform, opacity !important;
+  outline-color: transparent !important;
+}
+
+/* =========================================================
+   6. SCROLLBAR & REDUCED MOTION
+   ========================================================= */
 .custom-scrollbar::-webkit-scrollbar,
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
 }
 .custom-scrollbar::-webkit-scrollbar-track,
 ::-webkit-scrollbar-track {
-  background: rgba(255, 255, 255, 0.02);
+  background: transparent;
 }
 .custom-scrollbar::-webkit-scrollbar-thumb,
 ::-webkit-scrollbar-thumb {
-  background: rgba(244, 184, 198, 0.25);
+  background: rgb(var(--rgb-border-strong) / 0.75);
   border-radius: 9999px;
 }
 .custom-scrollbar::-webkit-scrollbar-thumb:hover,
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(244, 184, 198, 0.5);
+  background: rgb(var(--rgb-accent) / 0.8);
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -46,4 +276,21 @@ body {
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-new(root),
+  html[data-theme-wave="1"] *,
+  .hero-stagger,
+  .hero-progress,
+  .animate-tactile-pop,
+  .animate-confirm-ring,
+  .animate-icon-spring,
+  .animate-sheet-up {
+    animation: none !important;
+    opacity: 1 !important;
+    filter: none !important;
+    transform: none !important;
+    transition-duration: 0.01ms !important;
+  }
 }

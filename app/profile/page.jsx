@@ -1,260 +1,468 @@
 "use client";
-import NextImage from "next/image";
-import { useEffect, useState, useRef } from "react";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
+import Link from "next/link";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/utils/supabase/client";
-import Link from "next/link";
 
-const supabase = createClient();
+const AvatarCropModal = dynamic(
+  () => import("@/components/profile/AvatarCropModal"),
+  { ssr: false },
+);
+
+const FALLBACK_AVATAR = "https://placehold.co/160x160/F8E8EA/CF4A6C?text=MN";
+const PLACEHOLDER_PATTERN = /\{[^}]+\}/;
+
+function isValidHistoryEntry(slug, item) {
+  if (!slug || !item || typeof item !== "object") return false;
+  if (PLACEHOLDER_PATTERN.test(String(slug))) return false;
+  if (!item.title || PLACEHOLDER_PATTERN.test(String(item.title))) return false;
+  if (item.url && PLACEHOLDER_PATTERN.test(String(item.url))) return false;
+  if (
+    item.episodeNumber &&
+    PLACEHOLDER_PATTERN.test(String(item.episodeNumber))
+  ) {
+    return false;
+  }
+  if (item.chapter && PLACEHOLDER_PATTERN.test(String(item.chapter))) {
+    return false;
+  }
+  return true;
+}
+
+function isValidImageUrl(url) {
+  if (!url || typeof url !== "string") return false;
+  if (PLACEHOLDER_PATTERN.test(url)) return false;
+  return /^https?:\/\//i.test(url) || url.startsWith("/");
+}
+
+function topicToHref(topicId = "") {
+  if (!topicId) return null;
+  if (topicId === "komunitas-homepage") return "/";
+  if (topicId.startsWith("anime-")) return `/anime/${topicId.slice(6)}`;
+  if (topicId.startsWith("episode-")) return `/episode/${topicId.slice(8)}`;
+  if (topicId.startsWith("komik-")) return `/komik/${topicId.slice(6)}`;
+  return null;
+}
+
+function HistoryThumb({ src, title }) {
+  const [failed, setFailed] = useState(false);
+  const valid = isValidImageUrl(src) && !failed;
+
+  if (!valid) {
+    const initials = String(title || "MN")
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((w) => w[0])
+      .join("")
+      .toUpperCase();
+    return (
+      <div className="w-10 h-14 rounded-lg bg-surface border border-subtle flex items-center justify-center font-serif italic text-xs font-bold text-accent shrink-0">
+        {initials || "MN"}
+      </div>
+    );
+  }
+
+  return (
+    <div className="w-10 h-14 relative rounded-lg overflow-hidden bg-surface border border-subtle shrink-0">
+      <Image
+        src={src}
+        alt={title || "Riwayat"}
+        fill
+        unoptimized
+        sizes="44px"
+        onError={() => setFailed(true)}
+        className="object-cover"
+      />
+    </div>
+  );
+}
 
 export default function ProfilePage() {
-  const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [history, setHistory] = useState({ anime: [], komik: [] });
-
-  const [alertInfo, setAlertInfo] = useState({
-    show: false,
-    type: "",
-    text: "",
-  });
-  const [confirmDialog, setConfirmDialog] = useState({ show: false, id: null });
-
-  const [isEditing, setIsEditing] = useState(false);
-  const [newName, setNewName] = useState("");
-  const [updateLoading, setUpdateLoading] = useState(false);
-
-  // STATE RESIZER/CROPPER 1:1 INTERAKTIF
-  const [cropModal, setCropModal] = useState(false);
-  const [rawImageSrc, setRawImageSrc] = useState("");
-  const [cropScale, setCropScale] = useState(1);
-  const [cropX, setCropX] = useState(0);
-  const [cropY, setCropY] = useState(0);
-  const [minScale, setMinScale] = useState(1);
-  const [finalBlob, setFinalBlob] = useState(null);
-  const [previewUrl, setPreviewUrl] = useState("");
-
-  const [isDragging, setIsDragging] = useState(false);
-  const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
-  const [dragStartCrop, setDragStartCrop] = useState({ x: 0, y: 0 });
-
-  const canvasRef = useRef(null);
-  const imageRef = useRef(null);
-
-  // State Admin
-  const [adminMenu, setAdminMenu] = useState("home");
-  const [allComments, setAllComments] = useState([]);
-  const [totalUsers, setTotalUsers] = useState(0);
-
   const router = useRouter();
+  const supabaseRef = useRef(null);
+  if (!supabaseRef.current) {
+    supabaseRef.current = createClient();
+  }
+  const supabase = supabaseRef.current;
 
-  const showAlert = (type, text) => {
-    setAlertInfo({ show: true, type, text });
-    setTimeout(() => {
-      setAlertInfo({ show: false, type: "", text: "" });
-    }, 5000);
-  };
-  const closeAlert = () => setAlertInfo({ show: false, type: "", text: "" });
+  const [user, setUser] = useState(null);
+  const [checkingAuth, setCheckingAuth] = useState(true);
+
+  const [fullName, setFullName] = useState("");
+  const [avatarUrl, setAvatarUrl] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [feedback, setFeedback] = useState({ type: "", message: "" });
+
+  const [cropModalOpen, setCropModalOpen] = useState(false);
+  const [rawImageSrc, setRawImageSrc] = useState("");
+
+  const [bookmarkCount, setBookmarkCount] = useState(0);
+  const [historyItems, setHistoryItems] = useState([]);
+
+  // Admin State (Statistik & Moderasi Komentar)
+  const [adminLoading, setAdminLoading] = useState(false);
+  const [adminError, setAdminError] = useState("");
+  const [adminStats, setAdminStats] = useState({
+    totalUsers: 0,
+    usersSource: "users",
+    totalComments: 0,
+    todayComments: 0,
+    activeTopics: 0,
+  });
+  const [modComments, setModComments] = useState([]);
+  const [modQuery, setModQuery] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+  const [deletingId, setDeletingId] = useState(null);
+
+  const fileInputRef = useRef(null);
+
+ const isAdmin = user?.app_metadata?.role === "admin";
+
+  const loadAdminData = useCallback(async () => {
+    setAdminLoading(true);
+    setAdminError("");
+    try {
+      const todayStart = new Date();
+      todayStart.setHours(0, 0, 0, 0);
+
+      const [commentsRes, countRes, todayRes, profilesRes] =
+        await Promise.allSettled([
+          supabase
+            .from("comments")
+            .select(
+              "id, user_id, user_name, user_avatar, user_role, topic_id, content, image_url, created_at",
+            )
+            .order("created_at", { ascending: false })
+            .limit(60),
+          supabase
+            .from("comments")
+            .select("id", { count: "exact", head: true }),
+          supabase
+            .from("comments")
+            .select("id", { count: "exact", head: true })
+            .gte("created_at", todayStart.toISOString()),
+          supabase
+            .from("profiles")
+            .select("id", { count: "exact", head: true }),
+        ]);
+
+      const rows =
+        commentsRes.status === "fulfilled" && !commentsRes.value.error
+          ? commentsRes.value.data || []
+          : [];
+
+      if (commentsRes.status === "fulfilled" && commentsRes.value.error) {
+        setAdminError(
+          commentsRes.value.error.message || "Gagal memuat data komentar.",
+        );
+      }
+
+      const totalComments =
+        countRes.status === "fulfilled" &&
+        !countRes.value.error &&
+        typeof countRes.value.count === "number"
+          ? countRes.value.count
+          : rows.length;
+
+      const todayComments =
+        todayRes.status === "fulfilled" &&
+        !todayRes.value.error &&
+        typeof todayRes.value.count === "number"
+          ? todayRes.value.count
+          : 0;
+
+      const uniqueTopics = new Set(rows.map((r) => r.topic_id).filter(Boolean));
+      const uniqueCommenters = new Set(
+        rows.map((r) => r.user_id).filter(Boolean),
+      );
+
+      let totalUsers = uniqueCommenters.size;
+      let usersSource = "aktif";
+      if (
+        profilesRes.status === "fulfilled" &&
+        !profilesRes.value.error &&
+        typeof profilesRes.value.count === "number"
+      ) {
+        totalUsers = profilesRes.value.count;
+        usersSource = "terdaftar";
+      }
+
+      setModComments(rows);
+      setAdminStats({
+        totalUsers,
+        usersSource,
+        totalComments,
+        todayComments,
+        activeTopics: uniqueTopics.size,
+      });
+    } catch (err) {
+      setAdminError(err?.message || "Gagal memuat panel admin.");
+    } finally {
+      setAdminLoading(false);
+    }
+  }, [supabase]);
 
   useEffect(() => {
-    const fetchUserAndAdminData = async () => {
+    document.title = "Profil Akun - MangNime";
+
+    const init = async () => {
       const {
         data: { session },
       } = await supabase.auth.getSession();
-      if (!session) {
-        router.push("/login");
+
+      if (!session?.user) {
+        setCheckingAuth(false);
         return;
       }
 
-      const histData = JSON.parse(localStorage.getItem("mangnime_history")) || {
-        anime: {},
-        komik: {},
-      };
-      const cleanAnime = Object.values(histData.anime || {}).filter(
-        (h) => !h.title.includes("{"),
-      );
-      const cleanKomik = Object.values(histData.komik || {}).filter(
-        (h) => !h.title.includes("{"),
-      );
+      const u = session.user;
+      setUser(u);
+      setFullName(u.user_metadata?.full_name || "");
+      setAvatarUrl(u.user_metadata?.avatar_url || "");
+      setCheckingAuth(false);
+    };
 
-      setHistory({ anime: cleanAnime.slice(-4), komik: cleanKomik.slice(-4) });
+    init();
 
-      const currentUser = session.user;
-      setUser(currentUser);
-      setNewName(currentUser.user_metadata?.full_name || "");
+    // Baca statistik lokal + bersihkan entry placeholder/corrupt
+    try {
+      const bm = JSON.parse(localStorage.getItem("mangnime_bookmarks")) || [];
+      setBookmarkCount(Array.isArray(bm) ? bm.length : 0);
 
-      if (currentUser.user_metadata?.role === "admin") {
-        const { data: commentsData } = await supabase
-          .from("comments")
-          .select("id, content, user_name, topic_id, created_at")
-          .order("created_at", { ascending: false });
+      const hist = JSON.parse(localStorage.getItem("mangnime_history")) || {};
+      const cleanAnime = {};
+      const cleanKomik = {};
+      let pruned = false;
 
-        if (commentsData) setAllComments(commentsData);
-
-        const { data: userCount } = await supabase.rpc("get_user_count");
-        if (userCount !== null) setTotalUsers(userCount);
+      for (const [slug, item] of Object.entries(hist.anime || {})) {
+        if (isValidHistoryEntry(slug, item)) {
+          cleanAnime[slug] = item;
+        } else {
+          pruned = true;
+        }
       }
-      setLoading(false);
-    };
+      for (const [slug, item] of Object.entries(hist.komik || {})) {
+        if (isValidHistoryEntry(slug, item)) {
+          cleanKomik[slug] = item;
+        } else {
+          pruned = true;
+        }
+      }
 
-    fetchUserAndAdminData();
-  }, [router]);
-
-  useEffect(() => {
-    if (cropModal && rawImageSrc && canvasRef.current) {
-      const img = new Image();
-      img.src = rawImageSrc;
-      img.onload = () => {
-        imageRef.current = img;
-        const fitScale = Math.max(
-          250 / img.naturalWidth,
-          250 / img.naturalHeight,
+      if (pruned) {
+        localStorage.setItem(
+          "mangnime_history",
+          JSON.stringify({ ...hist, anime: cleanAnime, komik: cleanKomik }),
         );
-        setMinScale(fitScale);
-        setCropScale(fitScale);
-        setCropX(0);
-        setCropY(0);
-        drawCanvas();
-      };
-    }
-  }, [cropModal, rawImageSrc]);
+      }
+
+      const merged = [
+        ...Object.entries(cleanAnime).map(([slug, item]) => ({
+          ...item,
+          slug,
+          kind: "Anime",
+          sub: item.episodeNumber
+            ? `Ep ${item.episodeNumber}`
+            : "Terakhir ditonton",
+        })),
+        ...Object.entries(cleanKomik).map(([slug, item]) => ({
+          ...item,
+          slug,
+          kind: "Komik",
+          sub: item.chapter || "Terakhir dibaca",
+        })),
+      ].sort((a, b) =>
+        String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")),
+      );
+
+      setHistoryItems(merged.slice(0, 6));
+    } catch {}
+  }, [supabase]);
 
   useEffect(() => {
-    if (cropModal && imageRef.current) {
-      drawCanvas();
+    if (isAdmin) {
+      loadAdminData();
     }
-  }, [cropScale, cropX, cropY]);
+  }, [isAdmin, loadAdminData]);
 
-  const getMaxOffset = () => {
-    if (!imageRef.current) return { maxX: 0, maxY: 0 };
-    const img = imageRef.current;
-    const scaledW = img.naturalWidth * cropScale;
-    const scaledH = img.naturalHeight * cropScale;
-    const maxX = Math.max(0, (scaledW - 250) / 2);
-    const maxY = Math.max(0, (scaledH - 250) / 2);
-    return { maxX, maxY };
-  };
-
-  const drawCanvas = () => {
-    const canvas = canvasRef.current;
-    if (!canvas || !imageRef.current) return;
-    const ctx = canvas.getContext("2d");
-    const img = imageRef.current;
-    const SIZE = canvas.width;
-
-    const scaledW = img.naturalWidth * cropScale;
-    const scaledH = img.naturalHeight * cropScale;
-
-    const drawX = (SIZE - scaledW) / 2 + cropX;
-    const drawY = (SIZE - scaledH) / 2 + cropY;
-
-    ctx.clearRect(0, 0, SIZE, SIZE);
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(SIZE / 2, SIZE / 2, SIZE / 2, 0, Math.PI * 2);
-    ctx.clip();
-    ctx.drawImage(img, drawX, drawY, scaledW, scaledH);
-    ctx.restore();
-  };
-
-  const handleMouseDown = (e) => {
-    setIsDragging(true);
-    setDragStart({ x: e.clientX, y: e.clientY });
-    setDragStartCrop({ x: cropX, y: cropY });
-  };
-
-  const handleMouseMove = (e) => {
-    if (!isDragging || !imageRef.current) return;
-    const img = imageRef.current;
-    const { maxX, maxY } = getMaxOffset();
-    const ratio = (img.naturalWidth * cropScale) / 250;
-    const newX = dragStartCrop.x + (e.clientX - dragStart.x) * ratio;
-    const newY = dragStartCrop.y + (e.clientY - dragStart.y) * ratio;
-    setCropX(Math.max(-maxX, Math.min(maxX, newX)));
-    setCropY(Math.max(-maxY, Math.min(maxY, newY)));
-  };
-
-  const handleMouseUp = () => setIsDragging(false);
-
-  const handleTouchStart = (e) => {
-    const touch = e.touches[0];
-    setIsDragging(true);
-    setDragStart({ x: touch.clientX, y: touch.clientY });
-    setDragStartCrop({ x: cropX, y: cropY });
-  };
-
-  const handleTouchMove = (e) => {
-    if (!isDragging || !imageRef.current) return;
-    const touch = e.touches[0];
-    const img = imageRef.current;
-    const { maxX, maxY } = getMaxOffset();
-    const ratio = (img.naturalWidth * cropScale) / 250;
-    const newX = dragStartCrop.x + (touch.clientX - dragStart.x) * ratio;
-    const newY = dragStartCrop.y + (touch.clientY - dragStart.y) * ratio;
-    setCropX(Math.max(-maxX, Math.min(maxX, newX)));
-    setCropY(Math.max(-maxY, Math.min(maxY, newY)));
-  };
-
-  const handleTouchEnd = () => setIsDragging(false);
-
-  const handleFileChange = (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-
-    const maxSize = 2.5 * 1024 * 1024;
-    if (file.size > maxSize) {
-      showAlert(
-        "error",
-        "Ukuran file terlalu besar! Maksimal batas ukuran foto adalah 2,5MB.",
-      );
-      e.target.value = "";
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      setRawImageSrc(reader.result);
-      setCropScale(0);
-      setCropX(0);
-      setCropY(0);
-      setCropModal(true);
+  useEffect(() => {
+    return () => {
+      if (rawImageSrc) URL.revokeObjectURL(rawImageSrc);
     };
-    reader.readAsDataURL(file);
-  };
+  }, [rawImageSrc]);
 
-  const saveCroppedImage = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    canvas.toBlob(
-      (blob) => {
-        if (previewUrl) URL.revokeObjectURL(previewUrl);
-        const newUrl = URL.createObjectURL(blob);
-        setFinalBlob(blob);
-        setPreviewUrl(newUrl);
-        setCropModal(false);
-        showAlert("success", "Pemotongan foto 1:1 berhasil diterapkan!");
-      },
-      "image/jpeg",
-      0.9,
+  const filteredModComments = useMemo(() => {
+    const q = modQuery.trim().toLowerCase();
+    if (!q) return modComments;
+    return modComments.filter(
+      (c) =>
+        String(c.user_name || "")
+          .toLowerCase()
+          .includes(q) ||
+        String(c.content || "")
+          .toLowerCase()
+          .includes(q) ||
+        String(c.topic_id || "")
+          .toLowerCase()
+          .includes(q),
     );
-  };
+  }, [modComments, modQuery]);
 
-  const confirmDeleteComment = (commentId) =>
-    setConfirmDialog({ show: true, id: commentId });
-
-  const executeDeleteComment = async () => {
-    const commentId = confirmDialog.id;
-    setConfirmDialog({ show: false, id: null });
+  const handleDeleteComment = async (commentId) => {
+    setDeletingId(commentId);
+    setAdminError("");
     const { error } = await supabase
       .from("comments")
       .delete()
       .eq("id", commentId);
-    if (!error) {
-      setAllComments((prev) => prev.filter((c) => c.id !== commentId));
-      showAlert("success", "Komentar berhasil dihapus!");
+
+    if (error) {
+      setAdminError(
+        error.message ||
+          "Gagal menghapus komentar. Pastikan policy RLS admin sudah mengizinkan DELETE.",
+      );
     } else {
-      showAlert("error", "Gagal menghapus komentar: " + error.message);
+      setModComments((prev) => prev.filter((c) => c.id !== commentId));
+      setAdminStats((prev) => ({
+        ...prev,
+        totalComments: Math.max(0, prev.totalComments - 1),
+      }));
     }
+    setConfirmDeleteId(null);
+    setDeletingId(null);
+  };
+
+  const handleSelectFile = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith("image/")) {
+      setFeedback({ type: "error", message: "Pilih file gambar yang valid." });
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      setFeedback({
+        type: "error",
+        message: "Ukuran file maksimal 5MB sebelum dipotong.",
+      });
+      return;
+    }
+
+    setFeedback({ type: "", message: "" });
+    if (rawImageSrc) URL.revokeObjectURL(rawImageSrc);
+    const previewUrl = URL.createObjectURL(file);
+    setRawImageSrc(previewUrl);
+    setCropModalOpen(true);
+
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
+
+  const handleConfirmCroppedAvatar = async (blob) => {
+    if (!user || !blob) return;
+    setUploadingAvatar(true);
+    setFeedback({ type: "", message: "" });
+
+    try {
+      const fileName = `avatar-${user.id}-${Date.now()}.webp`;
+      const { error: uploadError } = await supabase.storage
+        .from("avatars")
+        .upload(fileName, blob, {
+          contentType: "image/webp",
+          upsert: true,
+        });
+
+      if (uploadError) throw uploadError;
+
+      const { data: pub } = supabase.storage
+        .from("avatars")
+        .getPublicUrl(fileName);
+
+      if (!pub?.publicUrl) throw new Error("Gagal mendapatkan URL foto.");
+
+      const { data: updated, error: updateErr } =
+        await supabase.auth.updateUser({
+          data: {
+            avatar_url: pub.publicUrl,
+          },
+        });
+
+      if (updateErr) throw updateErr;
+
+      setUser(updated.user);
+      setAvatarUrl(pub.publicUrl);
+      setCropModalOpen(false);
+      setFeedback({
+        type: "success",
+        message: "Foto profil berhasil diperbarui.",
+      });
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message: err?.message || "Gagal mengunggah foto profil.",
+      });
+      setCropModalOpen(false);
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    if (!user || uploadingAvatar) return;
+    setUploadingAvatar(true);
+    setFeedback({ type: "", message: "" });
+
+    const { data, error } = await supabase.auth.updateUser({
+      data: { avatar_url: null },
+    });
+
+    if (error) {
+      setFeedback({
+        type: "error",
+        message: error.message || "Gagal menghapus foto profil.",
+      });
+    } else {
+      setUser(data.user);
+      setAvatarUrl("");
+      setFeedback({
+        type: "success",
+        message: "Foto profil dikembalikan ke bawaan.",
+      });
+    }
+    setUploadingAvatar(false);
+  };
+
+  const handleSaveProfile = async (e) => {
+    e.preventDefault();
+    if (!user) return;
+
+    setSaving(true);
+    setFeedback({ type: "", message: "" });
+
+    const { data, error } = await supabase.auth.updateUser({
+      data: {
+        full_name: fullName.trim() || user.email.split("@")[0],
+      },
+    });
+
+    if (error) {
+      setFeedback({
+        type: "error",
+        message: error.message || "Gagal memperbarui nama profil.",
+      });
+    } else {
+      setUser(data.user);
+      setFeedback({
+        type: "success",
+        message: "Nama tampilan berhasil disimpan.",
+      });
+    }
+    setSaving(false);
   };
 
   const handleLogout = async () => {
@@ -263,646 +471,538 @@ export default function ProfilePage() {
     router.refresh();
   };
 
-  const handleUpdateProfile = async (e) => {
-    e.preventDefault();
-    setUpdateLoading(true);
-
-    let finalAvatarUrl = user.user_metadata?.avatar_url;
-
-    if (finalBlob) {
-      const fileName = `${user.id}-${Math.random()}.jpg`;
-      const { error: uploadError } = await supabase.storage
-        .from("avatars")
-        .upload(fileName, finalBlob, { contentType: "image/jpeg" });
-
-      if (uploadError) {
-        showAlert(
-          "error",
-          "Gagal mengunggah foto profil: " + uploadError.message,
-        );
-        setUpdateLoading(false);
-        return;
-      }
-
-      const {
-        data: { publicUrl },
-      } = supabase.storage.from("avatars").getPublicUrl(fileName);
-      finalAvatarUrl = publicUrl;
-    }
-
-    const { data, error } = await supabase.auth.updateUser({
-      data: { full_name: newName, avatar_url: finalAvatarUrl },
-    });
-
-    if (!error) {
-      setUser(data.user);
-      setIsEditing(false);
-      setFinalBlob(null);
-      showAlert("success", "Profil Anda berhasil diperbarui!");
-      router.refresh();
-    } else {
-      showAlert("error", "Gagal memperbarui profil: " + error.message);
-    }
-    setUpdateLoading(false);
+  const clearHistory = () => {
+    localStorage.removeItem("mangnime_history");
+    setHistoryItems([]);
   };
 
-  if (loading)
+  if (checkingAuth) {
     return (
-      <div className="min-h-screen bg-[#161218] flex items-center justify-center text-[#F4B8C6] text-sm font-bold">
-        Memuat profil...
+      <div className="container mx-auto max-w-[1100px] px-4 md:px-8 pt-8 pb-28 lg:pb-16 animate-pulse space-y-6">
+        <div className="h-36 rounded-3xl bg-surface border border-subtle" />
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="lg:col-span-2 h-72 rounded-3xl bg-surface border border-subtle" />
+          <div className="h-72 rounded-3xl bg-surface border border-subtle" />
+        </div>
       </div>
     );
-  if (!user) return null;
+  }
 
-  const isAdmin = user.user_metadata?.role === "admin";
-  const currentName = user.user_metadata?.full_name || user.email.split("@")[0];
-  const currentAvatar =
-    user.user_metadata?.avatar_url || "https://placehold.co/200/211B24/F4B8C6";
-
-  const sliderMaxX = imageRef.current
-    ? Math.max(0, (imageRef.current.naturalWidth * cropScale - 250) / 2)
-    : 0;
-  const sliderMaxY = imageRef.current
-    ? Math.max(0, (imageRef.current.naturalHeight * cropScale - 250) / 2)
-    : 0;
-
-  // Ubah pb-20 menjadi pb-10 md:pb-16
-  return (
-    <div className="bg-[#161218] pt-8 pb-10 md:pb-16 px-4 md:px-8 relative">
-      {/* FLOATING TOAST ALERT */}
-      {alertInfo.show && (
-        <div className="fixed top-24 left-1/2 transform -translate-x-1/2 z-[150] animate-fade-in w-[90%] max-w-md">
-          <div
-            className={`flex items-start justify-between p-4 rounded-2xl border backdrop-blur-2xl shadow-vogue-card ${
-              alertInfo.type === "error"
-                ? "bg-[#211B24]/95 border-[#E88D9E]/60 text-[#FDF6F7]"
-                : "bg-[#211B24]/95 border-[#F4B8C6]/60 text-[#FDF6F7]"
-            }`}
-          >
-            <div className="flex items-center gap-3">
-              <span className="w-6 h-6 rounded-full bg-[#F4B8C6]/20 text-[#F4B8C6] flex items-center justify-center text-xs font-extrabold shrink-0">
-                {alertInfo.type === "error" ? "!" : "✓"}
-              </span>
-              <p className="text-xs md:text-sm font-medium">{alertInfo.text}</p>
-            </div>
-            <button
-              onClick={closeAlert}
-              className="ml-4 text-[#AD9CA6] hover:text-[#FDF6F7]"
+  if (!user) {
+    return (
+      <div className="container mx-auto max-w-lg px-4 py-20 text-center animate-fade-in">
+        <div className="bg-surface/90 border border-subtle rounded-3xl p-8 shadow-gfx-sm space-y-4">
+          <span className="font-mono text-[10px] font-bold uppercase tracking-[0.18em] text-accent">
+            Akses Akun
+          </span>
+          <h1 className="text-2xl md:text-3xl font-extrabold text-ink">
+            Masuk ke{" "}
+            <span className="font-serif italic font-normal text-accent">
+              MangNime
+            </span>
+          </h1>
+          <p className="text-xs sm:text-sm text-muted leading-relaxed">
+            Kamu perlu login terlebih dahulu untuk melihat dan mengelola halaman
+            profil akunmu.
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+            <Link
+              href="/login?next=/profile"
+              className="px-6 py-2.5 rounded-full bg-accent hover:opacity-90 text-accent-ink text-xs font-bold shadow-vogue-blush transition-all active:scale-95"
             >
-              ✕
-            </button>
+              Masuk Sekarang
+            </Link>
+            <Link
+              href="/register"
+              className="px-6 py-2.5 rounded-full bg-canvas hover:bg-tint border border-strong/70 text-ink text-xs font-bold transition-all"
+            >
+              Daftar Akun
+            </Link>
           </div>
         </div>
+      </div>
+    );
+  }
+
+  const displayName =
+    user.user_metadata?.full_name || user.email?.split("@")[0] || "Pengguna";
+
+  return (
+    <div className="container mx-auto max-w-[1160px] px-4 md:px-8 pt-6 pb-28 lg:pb-16 space-y-8 animate-fade-in">
+      <input
+        type="file"
+        ref={fileInputRef}
+        accept="image/*"
+        onChange={handleSelectFile}
+        className="hidden"
+      />
+
+      {/* Profile Hero Banner */}
+      <header className="bg-surface/90 dark:bg-[#191317] border border-subtle dark:border-[#2C2227] rounded-3xl p-5 sm:p-7 shadow-gfx-sm flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+        <div className="flex items-center gap-4 min-w-0">
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            title="Ubah foto profil"
+            className="group relative w-16 h-16 sm:w-20 sm:h-20 rounded-full shrink-0 active:scale-95 transition-transform"
+          >
+            <div className="w-full h-full rounded-full overflow-hidden border-2 border-strong bg-canvas">
+              <Image
+                src={avatarUrl || FALLBACK_AVATAR}
+                alt={displayName}
+                width={80}
+                height={80}
+                unoptimized
+                className="w-full h-full object-cover group-hover:brightness-90 transition-all"
+              />
+            </div>
+            <span className="absolute -bottom-0.5 -right-0.5 w-7 h-7 rounded-full bg-accent text-accent-ink border-2 border-surface flex items-center justify-center shadow-sm">
+              <svg
+                className="w-3.5 h-3.5"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                strokeWidth={2.2}
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"
+                />
+                <circle cx="12" cy="13" r="3" />
+              </svg>
+            </span>
+          </button>
+
+          <div className="min-w-0 space-y-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-accent">
+                {isAdmin ? "Admin Console" : "Member Profile"}
+              </span>
+              {isAdmin && (
+                <span className="px-2 py-0.5 rounded-full bg-accent/15 border border-accent/35 font-mono text-[9px] font-bold uppercase tracking-wider text-accent">
+                  Admin
+                </span>
+              )}
+            </div>
+            <h1 className="text-xl sm:text-3xl font-extrabold text-ink truncate">
+              {displayName}
+            </h1>
+            <p className="text-xs text-muted truncate">{user.email}</p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <Link
+            href="/bookmark"
+            className="px-4 py-2.5 rounded-full bg-canvas dark:bg-[#241B20] hover:bg-tint dark:hover:bg-[#30242B] border border-subtle dark:border-[#32262C] text-xs font-bold text-ink transition-colors"
+          >
+            Koleksi ({bookmarkCount})
+          </Link>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="px-4 py-2.5 rounded-full bg-accent/10 hover:bg-accent text-accent hover:text-accent-ink border border-accent/30 text-xs font-bold transition-all active:scale-95"
+          >
+            Keluar
+          </button>
+        </div>
+      </header>
+
+      {/* =========================================================
+          ADMIN PANEL — Hanya tampil untuk akun role "admin"
+         ========================================================= */}
+      {isAdmin && (
+        <section className="bg-surface/95 dark:bg-[#191317] border border-subtle dark:border-[#2C2227] rounded-3xl p-5 sm:p-7 shadow-gfx-sm space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-subtle dark:border-[#2B2126]">
+            <div>
+              <span className="font-mono text-[10px] font-bold uppercase tracking-[0.18em] text-accent block">
+                Administrator // Control Panel
+              </span>
+              <h2 className="text-lg sm:text-2xl font-extrabold text-ink mt-0.5">
+                Statistik &amp;{" "}
+                <span className="font-serif italic font-normal text-accent">
+                  Moderasi Komentar
+                </span>
+              </h2>
+            </div>
+
+            <button
+              type="button"
+              disabled={adminLoading}
+              onClick={loadAdminData}
+              className="px-4 py-2 rounded-full bg-canvas dark:bg-[#241B20] hover:bg-tint dark:hover:bg-[#30242B] border border-subtle dark:border-[#32262C] text-xs font-bold text-ink hover:text-accent transition-all active:scale-95 disabled:opacity-50"
+            >
+              {adminLoading ? "Memuat..." : "Muat Ulang"}
+            </button>
+          </div>
+
+          {/* 4 Kartu Statistik */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            {[
+              {
+                label:
+                  adminStats.usersSource === "terdaftar"
+                    ? "Total Pengguna"
+                    : "Pengguna Aktif",
+                value: adminStats.totalUsers,
+                hint:
+                  adminStats.usersSource === "terdaftar"
+                    ? "Akun di database"
+                    : "Unik di komentar",
+              },
+              {
+                label: "Total Komentar",
+                value: adminStats.totalComments,
+                hint: "Semua halaman",
+              },
+              {
+                label: "Komentar Hari Ini",
+                value: adminStats.todayComments,
+                hint: "Sejak 00:00 WIB",
+              },
+              {
+                label: "Topik Aktif",
+                value: adminStats.activeTopics,
+                hint: "Dari 60 terbaru",
+              },
+            ].map((stat) => (
+              <div
+                key={stat.label}
+                className="p-4 rounded-2xl bg-canvas/85 dark:bg-[#221A1F] border border-subtle dark:border-[#32262C] space-y-1"
+              >
+                <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-muted block truncate">
+                  {stat.label}
+                </span>
+                <p className="text-2xl sm:text-3xl font-extrabold text-ink font-mono">
+                  {adminLoading ? "…" : stat.value}
+                </p>
+                <span className="text-[11px] text-muted block truncate">
+                  {stat.hint}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          {/* Filter Moderasi */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+            <p className="text-xs font-bold text-ink">
+              Daftar Komentar Terbaru{" "}
+              <span className="font-mono text-muted font-semibold">
+                ({filteredModComments.length})
+              </span>
+            </p>
+            <input
+              type="text"
+              value={modQuery}
+              onChange={(e) => setModQuery(e.target.value)}
+              placeholder="Cari nama, isi komentar, atau topik..."
+              className="w-full sm:w-72 px-4 py-2 rounded-full bg-canvas dark:bg-[#241B20] border border-subtle dark:border-[#32262C] focus:border-accent/60 text-xs text-ink placeholder:text-muted outline-none transition-colors"
+            />
+          </div>
+
+          {adminError && (
+            <div className="px-4 py-2.5 rounded-2xl bg-accent/10 border border-accent/35 text-accent text-xs font-bold">
+              {adminError}
+            </div>
+          )}
+
+          {/* List Komentar untuk Dimoderasi */}
+          <div className="max-h-[460px] overflow-y-auto custom-scrollbar pr-1 space-y-2.5">
+            {adminLoading && modComments.length === 0 ? (
+              <div className="space-y-2.5 animate-pulse">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <div
+                    key={i}
+                    className="h-20 rounded-2xl bg-canvas dark:bg-[#221A1F] border border-subtle"
+                  />
+                ))}
+              </div>
+            ) : filteredModComments.length === 0 ? (
+              <div className="py-12 text-center rounded-2xl bg-canvas/60 dark:bg-[#221A1F]/60 border border-subtle dark:border-[#32262C] text-xs text-muted">
+                Tidak ada komentar yang cocok.
+              </div>
+            ) : (
+              filteredModComments.map((c) => {
+                const topicHref = topicToHref(c.topic_id);
+                const isConfirming = confirmDeleteId === c.id;
+                const isDeleting = deletingId === c.id;
+
+                return (
+                  <div
+                    key={c.id}
+                    className="p-3.5 sm:p-4 rounded-2xl bg-canvas/85 dark:bg-[#221A1F] border border-subtle dark:border-[#32262C] flex flex-col sm:flex-row sm:items-start justify-between gap-3"
+                  >
+                    <div className="flex items-start gap-3 min-w-0 flex-1">
+                      <Image
+                        src={c.user_avatar || FALLBACK_AVATAR}
+                        alt={c.user_name || "User"}
+                        width={36}
+                        height={36}
+                        unoptimized
+                        className="w-9 h-9 rounded-full object-cover border border-subtle shrink-0 bg-surface"
+                      />
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span className="text-xs font-extrabold text-ink truncate max-w-[180px]">
+                            {c.user_name || "Anonim"}
+                          </span>
+                          {c.user_role === "admin" && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-accent/15 text-accent font-mono text-[9px] font-bold uppercase">
+                              Admin
+                            </span>
+                          )}
+                          <span className="font-mono text-[10px] text-muted">
+                            {new Date(c.created_at).toLocaleString("id-ID", {
+                              day: "numeric",
+                              month: "short",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </span>
+                        </div>
+
+                        <p className="text-xs text-ink/90 whitespace-pre-wrap break-words leading-relaxed">
+                          {c.content ||
+                            (c.image_url ? "[Lampiran Gambar]" : "")}
+                        </p>
+
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                          {topicHref ? (
+                            <Link
+                              href={topicHref}
+                              prefetch={false}
+                              className="font-mono text-[10px] font-bold text-accent hover:underline truncate max-w-[260px]"
+                            >
+                              {c.topic_id} &#8599;
+                            </Link>
+                          ) : (
+                            <span className="font-mono text-[10px] text-muted truncate max-w-[260px]">
+                              {c.topic_id}
+                            </span>
+                          )}
+                          {c.image_url && (
+                            <a
+                              href={c.image_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="font-mono text-[10px] text-muted hover:text-ink underline"
+                            >
+                              Lihat gambar
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Tombol Hapus Komentar */}
+                    <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-start">
+                      {isConfirming ? (
+                        <>
+                          <button
+                            type="button"
+                            disabled={isDeleting}
+                            onClick={() => handleDeleteComment(c.id)}
+                            className="px-3 py-1.5 rounded-full bg-accent text-accent-ink text-[11px] font-bold shadow-vogue-blush active:scale-95 transition-all disabled:opacity-50"
+                          >
+                            {isDeleting ? "Menghapus..." : "Ya, Hapus"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isDeleting}
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="px-3 py-1.5 rounded-full bg-surface dark:bg-[#191317] border border-subtle text-[11px] font-bold text-muted hover:text-ink"
+                          >
+                            Batal
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(c.id)}
+                          className="px-3.5 py-1.5 rounded-full bg-surface dark:bg-[#191317] hover:bg-accent/15 border border-subtle dark:border-[#32262C] hover:border-accent/40 text-[11px] font-bold text-muted hover:text-accent transition-all active:scale-95"
+                        >
+                          Hapus
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </section>
       )}
 
-      {/* KUSTOM INTERACTIVE CROPPER MODAL (1:1 Ratio) */}
-      {cropModal && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
-          <div className="bg-[#211B24] border border-[#F4B8C6]/25 p-6 rounded-[32px] shadow-vogue-card max-w-sm w-full text-center">
-            <h3 className="text-lg font-extrabold text-[#FDF6F7] mb-1">
-              Sesuaikan Foto Profil
-            </h3>
-            <p className="text-xs text-[#AD9CA6] mb-4">
-              Geser gambar langsung atau gunakan slider untuk mengatur posisi
-              &amp; zoom.
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Pengaturan Profil */}
+        <section className="lg:col-span-2 bg-surface/90 dark:bg-[#191317] border border-subtle dark:border-[#2C2227] rounded-3xl p-5 sm:p-7 shadow-gfx-sm space-y-6">
+          <div className="pb-3 border-b border-subtle dark:border-[#2B2126]">
+            <h2 className="text-lg sm:text-xl font-extrabold text-ink">
+              Pengaturan{" "}
+              <span className="font-serif italic font-normal text-accent">
+                Profil
+              </span>
+            </h2>
+            <p className="text-xs text-muted mt-0.5">
+              Nama dan foto ini akan tampil saat kamu berkomentar di forum
+              diskusi.
             </p>
+          </div>
 
-            <div className="flex justify-center mb-4">
-              <canvas
-                ref={canvasRef}
-                width={250}
-                height={250}
-                className={`border-2 border-[#F4B8C6] rounded-full bg-[#161218] shadow-inner select-none ${
-                  isDragging ? "cursor-grabbing" : "cursor-grab"
-                }`}
-                onMouseDown={handleMouseDown}
-                onMouseMove={handleMouseMove}
-                onMouseUp={handleMouseUp}
-                onMouseLeave={handleMouseUp}
-                onTouchStart={handleTouchStart}
-                onTouchMove={handleTouchMove}
-                onTouchEnd={handleTouchEnd}
+          <div className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-2xl bg-canvas/75 dark:bg-[#221A1F] border border-subtle dark:border-[#32262C]">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-12 h-12 rounded-full overflow-hidden border border-strong bg-surface shrink-0">
+                <Image
+                  src={avatarUrl || FALLBACK_AVATAR}
+                  alt="Preview Avatar"
+                  width={48}
+                  height={48}
+                  unoptimized
+                  className="w-full h-full object-cover"
+                />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-bold text-ink">
+                  Foto Profil
+                </p>
+                <p className="text-[11px] text-muted">
+                  Bisa potong, zoom, dan putar sebelum disimpan.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={uploadingAvatar}
+                onClick={() => fileInputRef.current?.click()}
+                className="px-4 py-2 rounded-full bg-surface dark:bg-[#191317] hover:bg-tint dark:hover:bg-[#2B2127] border border-subtle dark:border-[#32262C] text-xs font-bold text-ink hover:text-accent transition-all active:scale-95 disabled:opacity-50"
+              >
+                {uploadingAvatar ? "Memproses..." : "Ubah Foto"}
+              </button>
+              {avatarUrl && (
+                <button
+                  type="button"
+                  disabled={uploadingAvatar}
+                  onClick={handleRemoveAvatar}
+                  className="px-3.5 py-2 rounded-full bg-transparent hover:bg-accent/10 text-xs font-bold text-muted hover:text-accent transition-colors disabled:opacity-50"
+                >
+                  Hapus
+                </button>
+              )}
+            </div>
+          </div>
+
+          <form onSubmit={handleSaveProfile} className="space-y-4">
+            <div className="space-y-1.5">
+              <label className="font-mono text-[10px] font-bold uppercase tracking-wider text-muted pl-2 block">
+                Nama Tampilan
+              </label>
+              <input
+                type="text"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="Nama panggilanmu..."
+                maxLength={40}
+                className="w-full px-4 py-3 rounded-2xl bg-canvas dark:bg-[#241B20] border border-subtle dark:border-[#32262C] focus:border-accent/60 text-xs sm:text-sm text-ink placeholder:text-muted outline-none transition-colors"
               />
             </div>
 
-            <div className="space-y-3 text-left bg-[#161218] p-3.5 rounded-2xl border border-[#F4B8C6]/15">
-              <div>
-                <label className="text-[11px] font-bold text-[#AD9CA6] flex justify-between">
-                  Ukuran Zoom{" "}
-                  <span className="text-[#F4B8C6]">
-                    {cropScale.toFixed(1)}x
-                  </span>
-                </label>
-                <input
-                  type="range"
-                  min={minScale}
-                  max={minScale * 3}
-                  step={0.01}
-                  value={cropScale}
-                  onChange={(e) => setCropScale(parseFloat(e.target.value))}
-                  className="w-full h-1.5 bg-[#211B24] rounded-lg accent-[#F4B8C6]"
-                />
-              </div>
-
-              <div>
-                <label className="text-[11px] font-bold text-[#AD9CA6] flex justify-between">
-                  Geser Horizontal (X){" "}
-                  <span className="text-[#B8C4D4]">{Math.round(cropX)}px</span>
-                </label>
-                <input
-                  type="range"
-                  min={-sliderMaxX}
-                  max={sliderMaxX}
-                  step="1"
-                  value={cropX}
-                  onChange={(e) => setCropX(Number(e.target.value))}
-                  className="w-full h-1.5 bg-[#211B24] rounded-lg accent-[#B8C4D4]"
-                />
-              </div>
-
-              <div>
-                <label className="text-[11px] font-bold text-[#AD9CA6] flex justify-between">
-                  Geser Vertikal (Y){" "}
-                  <span className="text-[#B8C4D4]">{Math.round(cropY)}px</span>
-                </label>
-                <input
-                  type="range"
-                  min={-sliderMaxY}
-                  max={sliderMaxY}
-                  step="1"
-                  value={cropY}
-                  onChange={(e) => setCropY(Number(e.target.value))}
-                  className="w-full h-1.5 bg-[#211B24] rounded-lg accent-[#B8C4D4]"
-                />
-              </div>
-            </div>
-
-            <div className="flex gap-2.5 mt-5">
-              <button
-                type="button"
-                onClick={saveCroppedImage}
-                className="flex-1 py-2.5 bg-[#F4B8C6] text-[#161218] font-extrabold rounded-full text-xs uppercase tracking-wider shadow-vogue-blush"
+            {feedback.message && (
+              <div
+                className={`px-4 py-2.5 rounded-2xl text-xs font-bold border ${
+                  feedback.type === "error"
+                    ? "bg-accent/10 border-accent/35 text-accent"
+                    : "bg-emerald-500/10 border-emerald-500/35 text-emerald-700 dark:text-emerald-300"
+                }`}
               >
-                Potong &amp; Simpan
-              </button>
+                {feedback.message}
+              </div>
+            )}
+
+            <div className="pt-1 flex justify-end">
               <button
-                type="button"
-                onClick={() => setCropModal(false)}
-                className="px-5 py-2.5 bg-[#161218] text-[#AD9CA6] rounded-full text-xs font-bold hover:text-[#FDF6F7]"
+                type="submit"
+                disabled={saving}
+                className="px-6 py-3 rounded-full bg-accent hover:opacity-90 text-accent-ink text-xs sm:text-sm font-bold shadow-vogue-blush active:scale-95 transition-all disabled:opacity-50"
               >
-                Batal
+                {saving ? "Menyimpan..." : "Simpan Perubahan"}
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </form>
+        </section>
 
-      {/* MODAL KONFIRMASI HAPUS KOMENTAR */}
-      {confirmDialog.show && (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
-          <div className="bg-[#211B24] border border-[#F4B8C6]/25 p-6 rounded-3xl shadow-vogue-card max-w-sm w-full">
-            <h3 className="text-lg font-extrabold text-[#FDF6F7] mb-2">
-              Hapus Komentar?
-            </h3>
-            <p className="text-[#AD9CA6] text-xs leading-relaxed mb-6">
-              Tindakan ini tidak dapat dibatalkan. Komentar akan terhapus secara
-              permanen dari database.
-            </p>
-            <div className="flex gap-3 justify-end">
-              <button
-                type="button"
-                onClick={() => setConfirmDialog({ show: false, id: null })}
-                className="px-4 py-2 text-[#AD9CA6] hover:text-[#FDF6F7] text-xs font-bold"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                onClick={executeDeleteComment}
-                className="px-5 py-2 bg-[#E88D9E] text-[#161218] rounded-full text-xs font-extrabold"
-              >
-                Ya, Hapus
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      <div className="container mx-auto max-w-4xl relative z-10">
-        {/* PANEL PROFIL UTAMA */}
-        <div className="bg-[#211B24]/90 backdrop-blur-2xl border border-[#F4B8C6]/20 rounded-[32px] p-7 md:p-10 shadow-vogue-card relative overflow-hidden mb-8">
-          <div className="flex flex-col md:flex-row items-center md:items-start gap-8 relative z-10">
-            <div className="w-32 h-32 md:w-36 md:h-36 rounded-full border-2 border-[#F4B8C6] p-1 overflow-hidden shrink-0 bg-[#161218] shadow-vogue-card">
-              <div className="w-full h-full rounded-full overflow-hidden">
-                {previewUrl ? (
-                  <img
-                    src={previewUrl}
-                    alt="Avatar Preview"
-                    width={160}
-                    height={160}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <NextImage
-                    src={currentAvatar}
-                    alt="Avatar"
-                    width={160}
-                    height={160}
-                    unoptimized
-                    className="w-full h-full object-cover"
-                  />
-                )}
-              </div>
-            </div>
-
-            <div className="flex-1 text-center md:text-left w-full">
-              {isAdmin && (
-                <span className="inline-block bg-[#F7D6C4]/15 text-[#F7D6C4] border border-[#F7D6C4]/35 px-3.5 py-1 rounded-full text-[11px] font-extrabold tracking-wider mb-3 uppercase">
-                  👑 Admin MangNime
+        {/* Riwayat Terakhir Lokal */}
+        <section className="bg-surface/90 dark:bg-[#191317] border border-subtle dark:border-[#2C2227] rounded-3xl p-5 sm:p-6 shadow-gfx-sm flex flex-col gap-4">
+          <div className="flex items-center justify-between pb-3 border-b border-subtle dark:border-[#2B2126]">
+            <div>
+              <h2 className="text-base sm:text-lg font-extrabold text-ink">
+                Riwayat{" "}
+                <span className="font-serif italic font-normal text-accent">
+                  Terakhir
                 </span>
-              )}
-
-              {!isEditing ? (
-                <>
-                  <h1 className="text-2xl md:text-4xl font-extrabold text-[#FDF6F7] mb-1.5 tracking-tight">
-                    {currentName}
-                  </h1>
-                  <p className="text-[#AD9CA6] mb-6 text-xs md:text-sm">
-                    {user.email}
-                  </p>
-                  <div className="flex flex-wrap justify-center md:justify-start gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setIsEditing(true)}
-                      className="px-6 py-2.5 bg-[#F4B8C6] text-[#161218] rounded-full text-xs font-extrabold shadow-vogue-blush active:scale-95 transition-all"
-                    >
-                      Edit Profil
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleLogout}
-                      className="px-6 py-2.5 bg-[#161218] text-[#E88D9E] rounded-full text-xs font-bold border border-[#E88D9E]/30 hover:bg-[#E88D9E] hover:text-[#161218] transition-all"
-                    >
-                      Keluar (Logout)
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <form
-                  onSubmit={handleUpdateProfile}
-                  className="space-y-4 max-w-md mx-auto md:mx-0 text-left bg-[#161218] p-5 rounded-3xl border border-[#F4B8C6]/20"
-                >
-                  <div>
-                    <label className="block text-xs font-bold text-[#AD9CA6] mb-2 uppercase tracking-wider">
-                      Unggah Foto (Maks 2.5MB)
-                    </label>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handleFileChange}
-                      className="block w-full text-xs text-[#AD9CA6] file:mr-4 file:py-2 file:px-4 file:rounded-full file:bg-[#F4B8C6]/15 file:text-[#F4B8C6] file:font-bold file:border-0 hover:file:bg-[#F4B8C6]/25 cursor-pointer"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-[#AD9CA6] mb-1.5 uppercase tracking-wider">
-                      Nama Tampilan
-                    </label>
-                    <input
-                      type="text"
-                      value={newName}
-                      onChange={(e) => setNewName(e.target.value)}
-                      className="w-full bg-[#211B24] border border-[#F4B8C6]/25 text-[#FDF6F7] text-sm rounded-2xl px-4 py-2.5 outline-none focus:border-[#F4B8C6]"
-                      required
-                    />
-                  </div>
-                  <div className="flex gap-2.5 pt-2">
-                    <button
-                      type="submit"
-                      disabled={updateLoading}
-                      className="flex-1 py-2.5 bg-[#F4B8C6] text-[#161218] font-extrabold rounded-full text-xs shadow-vogue-blush"
-                    >
-                      {updateLoading ? "Menyimpan..." : "Simpan Perubahan"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsEditing(false);
-                        setPreviewUrl("");
-                        setFinalBlob(null);
-                      }}
-                      className="px-5 py-2.5 bg-[#211B24] text-[#AD9CA6] rounded-full hover:text-[#FDF6F7] text-xs font-bold"
-                    >
-                      Batal
-                    </button>
-                  </div>
-                </form>
-              )}
+              </h2>
+              <p className="font-mono text-[10px] text-muted uppercase">
+                Tersimpan di perangkat
+              </p>
             </div>
-          </div>
-        </div>
-
-        {/* RIWAYAT MENONTON / MEMBACA */}
-        <div className="mb-8 grid grid-cols-1 md:grid-cols-2 gap-6 animate-fade-in">
-          <div className="bg-[#211B24]/85 border border-[#F4B8C6]/15 rounded-3xl p-6 shadow-vogue-card">
-            <h3 className="text-base font-extrabold text-[#FDF6F7] mb-4 border-b border-[#F4B8C6]/15 pb-3 flex items-center gap-2.5">
-              <svg
-                className="w-4 h-4 text-[#F4B8C6]"
-                fill="currentColor"
-                viewBox="0 0 20 20"
-              >
-                <path d="M4 4l12 6-12 6z" />
-              </svg>
-              Terakhir Ditonton
-            </h3>
-            {history.anime.length > 0 ? (
-              <div className="space-y-2.5">
-                {history.anime.map((h, i) => (
-                  <Link
-                    key={i}
-                    href={h.url}
-                    className="flex items-center gap-3.5 hover:bg-[#F4B8C6]/[0.08] p-2 rounded-2xl transition-colors group"
-                  >
-                    <NextImage
-                      src={h.image}
-                      alt={h.title}
-                      width={48}
-                      height={64}
-                      unoptimized
-                      className="w-12 h-16 object-cover rounded-xl bg-[#161218] border border-[#F4B8C6]/20 shrink-0"
-                    />
-                    <div className="min-w-0">
-                      <h4 className="text-xs md:text-sm font-bold text-[#FDF6F7] group-hover:text-[#F4B8C6] line-clamp-1">
-                        {h.title}
-                      </h4>
-                      <p className="text-xs text-[#F4B8C6] mt-0.5 font-semibold">
-                        Episode {h.episodeNumber}
-                      </p>
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs text-[#AD9CA6] py-6 text-center">
-                Belum ada riwayat menonton anime.
-              </p>
-            )}
-          </div>
-
-          <div className="bg-[#211B24]/85 border border-[#F4B8C6]/15 rounded-3xl p-6 shadow-vogue-card">
-            <h3 className="text-base font-extrabold text-[#FDF6F7] mb-4 border-b border-[#F4B8C6]/15 pb-3 flex items-center gap-2.5">
-              <svg
-                className="w-4 h-4 text-[#B8C4D4]"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-                strokeWidth={2.2}
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"
-                />
-              </svg>
-              Terakhir Dibaca
-            </h3>
-            {history.komik.length > 0 ? (
-              <div className="space-y-2.5">
-                {history.komik.map((h, i) => (
-                  <Link
-                    key={i}
-                    href={h.url}
-                    className="flex items-center gap-3.5 hover:bg-[#F4B8C6]/[0.08] p-2 rounded-2xl transition-colors group"
-                  >
-                    <NextImage
-                      src={h.image}
-                      alt={h.title}
-                      width={48}
-                      height={64}
-                      unoptimized
-                      className="w-12 h-16 object-cover rounded-xl bg-[#161218] border border-[#F4B8C6]/20 shrink-0"
-                    />
-                    <div className="min-w-0">
-                      <h4 className="text-xs md:text-sm font-bold text-[#FDF6F7] line-clamp-1 group-hover:text-[#F4B8C6] transition-colors">
-                        {h.title}
-                      </h4>
-                      <p className="text-xs text-[#B8C4D4] mt-0.5 font-semibold">
-                        {String(h.chapterIndex)
-                          .toLowerCase()
-                          .startsWith("chapter")
-                          ? h.chapterIndex
-                          : `Chapter ${h.chapterIndex}`}
-                      </p>
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs text-[#AD9CA6] py-6 text-center">
-                Belum ada riwayat membaca komik.
-              </p>
-            )}
-          </div>
-        </div>
-
-        {/* MODERASI DASHBOARD ADMIN */}
-        {isAdmin && (
-          <div className="animate-fade-in mb-8">
-            {adminMenu !== "home" && (
+            {historyItems.length > 0 && (
               <button
                 type="button"
-                onClick={() => setAdminMenu("home")}
-                className="mb-4 text-xs text-[#F4B8C6] hover:underline font-bold flex items-center gap-1.5"
+                onClick={clearHistory}
+                className="text-[11px] font-bold text-muted hover:text-accent transition-colors"
               >
-                &larr; Kembali ke Menu Admin
+                Hapus
               </button>
             )}
-
-            {adminMenu === "home" && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <button
-                  type="button"
-                  onClick={() => setAdminMenu("stats")}
-                  className="bg-[#211B24]/85 border border-[#F4B8C6]/20 rounded-3xl p-6 text-left hover:border-[#F4B8C6]/50 transition-all group shadow-vogue-card"
-                >
-                  <div className="flex items-center gap-3 mb-2">
-                    <span className="p-2.5 rounded-2xl bg-[#161218] text-[#B8C4D4]">
-                      <svg
-                        className="w-5 h-5"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
-                        strokeWidth={2}
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-                        />
-                      </svg>
-                    </span>
-                    <h3 className="text-lg font-extrabold text-[#FDF6F7]">
-                      Statistik Website
-                    </h3>
-                  </div>
-                  <p className="text-xs text-[#AD9CA6]">
-                    Lihat ringkasan total pengguna dan diskusi terdaftar.
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setAdminMenu("comments")}
-                  className="bg-[#211B24]/85 border border-[#F4B8C6]/20 rounded-3xl p-6 text-left hover:border-[#F4B8C6]/50 transition-all group shadow-vogue-card"
-                >
-                  <div className="flex items-center gap-3 mb-2">
-                    <span className="p-2.5 rounded-2xl bg-[#161218] text-[#F4B8C6]">
-                      <svg
-                        className="w-5 h-5"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
-                        strokeWidth={2}
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
-                        />
-                      </svg>
-                    </span>
-                    <h3 className="text-lg font-extrabold text-[#FDF6F7]">
-                      Moderasi Komentar
-                    </h3>
-                  </div>
-                  <p className="text-xs text-[#AD9CA6]">
-                    Pantau dan kelola komentar komunitas di seluruh halaman.
-                  </p>
-                </button>
-              </div>
-            )}
-
-            {adminMenu === "stats" && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="bg-[#211B24] border border-[#F4B8C6]/20 rounded-3xl p-8 text-center">
-                  <div className="text-5xl font-extrabold text-[#B8C4D4] mb-2">
-                    {totalUsers}
-                  </div>
-                  <div className="text-xs text-[#AD9CA6] font-bold uppercase tracking-wider">
-                    Total User Terdaftar
-                  </div>
-                </div>
-                <div className="bg-[#211B24] border border-[#F4B8C6]/20 rounded-3xl p-8 text-center">
-                  <div className="text-5xl font-extrabold text-[#F4B8C6] mb-2">
-                    {allComments.length}
-                  </div>
-                  <div className="text-xs text-[#AD9CA6] font-bold uppercase tracking-wider">
-                    Total Komentar
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {adminMenu === "comments" && (
-              <div className="bg-[#211B24] border border-[#F4B8C6]/20 rounded-3xl p-6">
-                <h3 className="text-lg font-extrabold text-[#FDF6F7] mb-5 border-b border-[#F4B8C6]/15 pb-3">
-                  Daftar Seluruh Komentar
-                </h3>
-                <div className="space-y-3 max-h-[480px] overflow-y-auto pr-2 custom-scrollbar">
-                  {allComments.map((comment) => {
-                    const rawTopicId = comment.topic_id
-                      ? String(comment.topic_id).trim().toLowerCase()
-                      : "";
-                    let commentUrl = "#";
-
-                    if (rawTopicId.includes("anime-")) {
-                      const slug = rawTopicId.replace("anime-", "");
-                      if (slug) commentUrl = `/anime/${slug}`;
-                    } else if (rawTopicId.includes("episode-")) {
-                      const slug = rawTopicId.replace("episode-", "");
-                      if (slug) commentUrl = `/episode/${slug}`;
-                    } else if (rawTopicId.includes("komik-")) {
-                      const slug = rawTopicId.replace("komik-", "");
-                      if (slug) commentUrl = `/komik/${slug}`;
-                    } else if (rawTopicId.includes("chapter-")) {
-                      const slug = rawTopicId.replace("chapter-", "");
-                      if (slug) commentUrl = `/komik/${slug}`;
-                    }
-
-                    return (
-                      <div
-                        key={comment.id}
-                        className="bg-[#161218] p-4 rounded-2xl border border-[#F4B8C6]/15 flex flex-col md:flex-row justify-between gap-4"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2 mb-1">
-                            <span className="font-bold text-xs text-[#FDF6F7]">
-                              {comment.user_name}
-                            </span>
-                            <span className="text-[10px] text-[#B8C4D4] bg-[#B8C4D4]/15 px-2.5 py-0.5 rounded-full font-mono">
-                              {rawTopicId || "Data Lama"}
-                            </span>
-                          </div>
-                          <p className="text-xs text-[#AD9CA6] line-clamp-2">
-                            {comment.content || "(Lampiran Media)"}
-                          </p>
-                        </div>
-                        <div className="flex gap-2 shrink-0 md:self-center">
-                          {commentUrl !== "#" && (
-                            <Link
-                              href={commentUrl}
-                              className="bg-[#211B24] text-[#F4B8C6] hover:bg-[#F4B8C6] hover:text-[#161218] px-4 py-1.5 rounded-full text-xs font-bold transition-colors border border-[#F4B8C6]/25"
-                            >
-                              Buka
-                            </Link>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => confirmDeleteComment(comment.id)}
-                            className="bg-[#E88D9E]/15 text-[#E88D9E] hover:bg-[#E88D9E] hover:text-[#161218] px-4 py-1.5 rounded-full text-xs font-bold transition-colors"
-                          >
-                            Hapus
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
           </div>
-        )}
 
-        {/* AREA BOOKMARK */}
-        <div className="bg-[#211B24]/85 border border-[#F4B8C6]/20 rounded-3xl p-5 md:p-6 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 shadow-vogue-card">
-          <div>
-            <h3 className="text-base md:text-lg font-extrabold text-[#FDF6F7] mb-0.5 flex items-center gap-2.5">
-              <svg
-                className="w-5 h-5 text-[#F4B8C6] shrink-0"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-                strokeWidth={2.2}
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z"
-                />
-              </svg>
-              Koleksi Tersimpan (Bookmark)
-            </h3>
-            <p className="text-xs text-[#AD9CA6]">
-              Kelola daftar anime dan komik yang kamu simpan.
-            </p>
-          </div>
-          <Link
-            href="/bookmark"
-            className="w-full sm:w-auto text-center shrink-0 px-6 py-2.5 bg-[#F4B8C6] text-[#161218] rounded-full text-xs font-extrabold hover:bg-[#f8c7d3] transition-all shadow-vogue-blush"
-          >
-            Buka Koleksi &rarr;
-          </Link>
-        </div>
+          {historyItems.length > 0 ? (
+            <div className="space-y-2">
+              {historyItems.map((item) => (
+                <Link
+                  key={`${item.kind}-${item.slug}`}
+                  href={item.url || "/"}
+                  prefetch={false}
+                  className="group flex items-center gap-3 p-2.5 rounded-2xl bg-canvas/85 dark:bg-[#221A1F] hover:bg-tint/60 dark:hover:bg-[#2C2127] border border-subtle dark:border-[#32262C] transition-all"
+                >
+                  <HistoryThumb src={item.image} title={item.title} />
+                  <div className="min-w-0 flex-1">
+                    <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-accent">
+                      {item.kind}
+                    </span>
+                    <p className="text-xs font-bold text-ink group-hover:text-accent truncate">
+                      {item.title}
+                    </p>
+                    <p className="text-[11px] text-muted truncate">
+                      {item.sub}
+                    </p>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          ) : (
+            <div className="flex-1 flex flex-col items-center justify-center py-10 text-center space-y-1">
+              <p className="font-serif italic text-sm text-ink">
+                Belum ada riwayat
+              </p>
+              <p className="text-[11px] text-muted">
+                Episode atau chapter yang kamu buka akan muncul di sini.
+              </p>
+            </div>
+          )}
+        </section>
       </div>
+
+      {/* Modal Editor Foto Profil */}
+      <AvatarCropModal
+        open={cropModalOpen}
+        imageSrc={rawImageSrc}
+        uploading={uploadingAvatar}
+        onClose={() => setCropModalOpen(false)}
+        onConfirm={handleConfirmCroppedAvatar}
+      />
     </div>
   );
 }

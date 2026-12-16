@@ -1,6 +1,8 @@
 import Image from "next/image";
 import Link from "next/link";
 
+const FALLBACK_IMG = "https://placehold.co/300x400/F8E8EA/7A646D?text=No+Image";
+
 export default function RecommendationSidebar({
   items = [],
   type = "anime",
@@ -8,29 +10,25 @@ export default function RecommendationSidebar({
   subtitle = "Curated Picks",
 }) {
   const isAnime = type === "anime";
-  const accentColor = isAnime ? "#F4B8C6" : "#B8C4D4";
 
   const normalizeItem = (item) => {
     const slug = item.animeId || item.slug || item.id;
     return {
       href: isAnime ? `/anime/${slug}` : `/komik/${slug}`,
       title: item.title || "Judul Tidak Diketahui",
-      image:
-        item.poster ||
-        item.image ||
-        "https://placehold.co/300x400/211B24/F4B8C6?text=No+Image",
+      image: item.poster || item.image || FALLBACK_IMG,
       badge: isAnime
         ? item.score
           ? `★ ${item.score}`
-          : item.status || "Anime Pilihan"
-        : item.chapter || item.type || "Komik Pilihan",
-      subLabel: isAnime ? "TV Series • Sub Indo" : item.type || "Baca Online",
+          : item.status || "Pilihan"
+        : item.chapter || item.type || "Pilihan",
+      subLabel: isAnime ? "TV Series · Sub Indo" : item.type || "Baca Online",
     };
   };
 
   if (!items || items.length === 0) {
     return (
-      <aside className="bg-[#211B24]/60 border border-[#F4B8C6]/15 p-8 rounded-[28px] text-center text-[#AD9CA6] text-sm">
+      <aside className="bg-surface/80 border border-subtle p-7 rounded-3xl text-center text-muted text-xs">
         Belum ada rekomendasi tersedia.
       </aside>
     );
@@ -41,93 +39,69 @@ export default function RecommendationSidebar({
 
   return (
     <aside className="space-y-4">
-      {/* Header Editorial */}
-      <div className="flex items-end justify-between pb-3.5 border-b border-[#F4B8C6]/15">
+      {/* Editorial Header */}
+      <div className="flex items-end justify-between pb-3 border-b border-subtle">
         <div>
-          <span
-            className="text-[10px] font-extrabold uppercase tracking-[0.2em] block mb-1"
-            style={{ color: accentColor }}
-          >
+          <span className="font-mono text-[10px] font-bold uppercase tracking-[0.18em] text-accent block mb-0.5">
             {subtitle}
           </span>
-          <h2 className="text-2xl font-extrabold text-[#FDF6F7] tracking-tight">
+          <h2 className="text-xl md:text-2xl font-extrabold text-ink tracking-tight">
             {title}{" "}
-            <span
-              className="font-serif italic font-normal"
-              style={{ color: accentColor }}
-            >
+            <span className="font-serif italic font-normal text-accent">
               Pilihan
             </span>
           </h2>
         </div>
-        <span className="px-2.5 py-1 rounded-full bg-[#211B24] border border-[#F4B8C6]/20 font-serif italic text-xs text-[#F4B8C6]">
-          Top 0{Math.min(items.length, 6)}
+        <span className="px-2.5 py-0.5 rounded-full bg-surface border border-subtle font-mono text-[10px] font-bold text-muted">
+          TOP 0{Math.min(items.length, 6)}
         </span>
       </div>
 
-      {/* #01 SPOTLIGHT WIDGET CARD */}
+      {/* #01 SPOTLIGHT CARD */}
       <Link
         href={topPick.href}
         prefetch={false}
-        className="group relative block rounded-[28px] bg-[#211B24] border border-[#F4B8C6]/25 hover:border-[#F4B8C6]/60 p-4 overflow-hidden shadow-vogue-card transition-all duration-300"
+        className="group relative block rounded-3xl bg-surface border border-strong/60 hover:border-accent/60 p-3.5 overflow-hidden shadow-gfx-sm hover:shadow-gfx-md transition-all duration-300 active:scale-[0.99]"
       >
-        {/* Ambient Blur Background */}
-        <div className="absolute inset-0 z-0">
-          <Image
-            src={topPick.image}
-            alt={topPick.title}
-            fill
-            unoptimized
-            sizes="360px"
-            className="object-cover opacity-25 blur-xl scale-110 group-hover:scale-125 transition-transform duration-700"
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#161218] via-[#161218]/75 to-[#161218]/40" />
-        </div>
-
-        <div className="relative z-10 flex items-center gap-4">
-          {/* Framed Mini Poster */}
-          <div className="w-24 aspect-[3/4] shrink-0 relative rounded-2xl overflow-hidden bg-[#161218] ring-1 ring-[#F4B8C6]/35 shadow-lg">
+        <div className="flex items-center gap-3.5">
+          <div className="w-20 aspect-[2/3] shrink-0 relative rounded-2xl overflow-hidden bg-canvas ring-1 ring-subtle">
             <Image
               src={topPick.image}
               alt={topPick.title}
               fill
-              unoptimized
-              sizes="100px"
+              sizes="90px"
               className="object-cover group-hover:scale-105 transition-transform duration-500"
             />
           </div>
 
-          {/* Info & Action Pill */}
           <div className="flex-1 min-w-0 space-y-2">
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F4B8C6]/15 border border-[#F4B8C6]/35">
-              <span className="font-serif italic font-bold text-[11px] text-[#F4B8C6]">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-tint dark:bg-accent/15 border border-strong/50">
+              <span className="font-mono font-bold text-[10px] text-accent">
                 #01
               </span>
-              <span className="text-[9px] font-extrabold uppercase tracking-wider text-[#FDF6F7]">
+              <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-ink">
                 Top Pick
               </span>
             </div>
 
-            <h3 className="text-sm md:text-base font-extrabold text-[#FDF6F7] group-hover:text-[#F4B8C6] transition-colors line-clamp-2 leading-snug">
+            <h3 className="text-sm font-extrabold text-ink group-hover:text-accent transition-colors line-clamp-2 leading-snug">
               {topPick.title}
             </h3>
 
-            <div className="flex items-center justify-between pt-1">
-              <span className="text-[11px] font-bold text-[#F7D6C4] bg-[#161218]/80 px-2.5 py-1 rounded-full border border-white/10">
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <span className="font-mono text-[10px] font-bold text-muted bg-canvas px-2.5 py-0.5 rounded-full border border-subtle truncate">
                 {topPick.badge}
               </span>
-
-              <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#F4B8C6] text-[#161218] text-[10px] font-extrabold shadow-sm group-hover:translate-x-0.5 transition-transform">
-                <span>Buka</span>
-                <span>&rarr;</span>
+              <span className="text-xs font-bold text-accent group-hover:translate-x-0.5 transition-transform shrink-0">
+                Buka &rarr;
               </span>
             </div>
           </div>
         </div>
       </Link>
 
-      {/* #02 - #06 NUMBERED EDITORIAL LIST */}
-      <div className="flex flex-col gap-2.5">
+      {/* #02 - #06 NUMBERED LIST */}
+      <div className="flex flex-col gap-2">
         {chartItems.map((rawItem, idx) => {
           const item = normalizeItem(rawItem);
           const rankNum = String(idx + 2).padStart(2, "0");
@@ -137,61 +111,40 @@ export default function RecommendationSidebar({
               key={idx}
               href={item.href}
               prefetch={false}
-              className="group flex items-center gap-3 p-2.5 rounded-2xl bg-[#211B24]/80 hover:bg-[#28202C] border border-[#F4B8C6]/12 hover:border-[#F4B8C6]/45 transition-all shadow-vogue-card"
+              className="group flex items-center gap-3 p-2.5 rounded-2xl bg-surface/85 hover:bg-tint/60 border border-subtle hover:border-strong transition-all active:scale-[0.99]"
             >
-              {/* Nomor Urut Majalah */}
-              <div className="w-7 text-center shrink-0">
-                <span className="font-serif italic text-lg font-bold text-[#AD9CA6]/50 group-hover:text-[#F4B8C6] transition-colors">
-                  {rankNum}
-                </span>
-              </div>
+              <span className="w-6 text-center font-serif italic text-base font-bold text-muted/70 group-hover:text-accent transition-colors shrink-0">
+                {rankNum}
+              </span>
 
-              {/* Poster Thumbnail */}
-              <div className="w-12 aspect-[3/4] shrink-0 relative rounded-xl overflow-hidden bg-[#161218] ring-1 ring-white/10">
+              <div className="w-11 aspect-[2/3] shrink-0 relative rounded-xl overflow-hidden bg-canvas ring-1 ring-subtle">
                 <Image
                   src={item.image}
                   alt={item.title}
                   fill
-                  unoptimized
-                  sizes="50px"
+                  sizes="48px"
                   className="object-cover group-hover:scale-105 transition-transform duration-500"
                 />
               </div>
 
-              {/* Judul & Badge */}
               <div className="flex-1 min-w-0">
-                <h4 className="text-xs md:text-sm font-bold text-[#FDF6F7] group-hover:text-[#F4B8C6] transition-colors line-clamp-1">
+                <h4 className="text-xs font-bold text-ink group-hover:text-accent transition-colors line-clamp-1">
                   {item.title}
                 </h4>
-                <div className="flex items-center gap-2 mt-1">
-                  <span
-                    className="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-[#161218] border border-[#F4B8C6]/20"
-                    style={{ color: accentColor }}
-                  >
+                <div className="flex items-center gap-1.5 mt-1">
+                  <span className="font-mono text-[10px] font-bold text-accent shrink-0">
                     {item.badge}
                   </span>
-                  <span className="text-[10px] text-[#AD9CA6] truncate">
+                  <span className="text-strong">·</span>
+                  <span className="text-[10px] text-muted truncate">
                     {item.subLabel}
                   </span>
                 </div>
               </div>
 
-              {/* Squircle Button */}
-              <div className="w-8 h-8 rounded-xl bg-[#161218] group-hover:bg-[#F4B8C6] text-[#AD9CA6] group-hover:text-[#161218] border border-[#F4B8C6]/15 flex items-center justify-center shrink-0 transition-all">
-                <svg
-                  className="w-3.5 h-3.5"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                  strokeWidth={2.4}
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M9 5l7 7-7 7"
-                  />
-                </svg>
-              </div>
+              <span className="w-7 h-7 rounded-full bg-canvas group-hover:bg-accent text-muted group-hover:text-accent-ink border border-subtle flex items-center justify-center shrink-0 transition-colors text-xs">
+                &rarr;
+              </span>
             </Link>
           );
         })}

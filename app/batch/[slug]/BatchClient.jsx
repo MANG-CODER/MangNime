@@ -1,31 +1,55 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
+import BackButton, { DetailBackLink } from "@/components/ui/BackButton";
 import FetchError from "@/components/ui/FetchError";
 import { OtakudesuClient } from "@/services/providers/otakudesu.client";
 import { useProvider } from "@/hooks/useProvider";
 
+function prettifySlug(slug = "") {
+  let s = slug;
+  try {
+    s = decodeURIComponent(slug);
+  } catch {}
+  return s.replace(/-/g, " ").replace(/\b\w/g, (l) => l.toUpperCase());
+}
+
+function guessAnimeSlug(batchSlug = "") {
+  return String(batchSlug)
+    .replace(/-batch(?=-|$)/i, "")
+    .replace(/--+/g, "-")
+    .replace(/(^-|-$)/g, "");
+}
+
+function cleanSearchTitle(rawTitle = "") {
+  return String(rawTitle)
+    .replace(/\b(batch|subtitle\s*indonesia|sub\s*indo|bd)\b/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function BatchSkeleton() {
   return (
-    <div className="min-h-screen bg-[#161218] pb-20">
-      <div className="container mx-auto px-4 md:px-8 max-w-[1280px] pt-10 md:pt-14 animate-pulse">
-        <div className="h-10 w-56 rounded-full bg-[#211B24] mb-8" />
-        <div className="flex flex-col md:flex-row gap-8 lg:gap-12 md:items-start mb-14">
-          <div className="w-56 sm:w-64 md:w-72 aspect-[2/3] mx-auto md:mx-0 rounded-[24px] bg-[#211B24]" />
+    <div className="min-h-screen pb-28 lg:pb-16">
+      <div className="container mx-auto px-4 md:px-8 max-w-[1280px] pt-6 md:pt-10 animate-pulse space-y-8">
+        <div className="h-9 w-44 rounded-full bg-surface border border-subtle" />
+        <div className="flex flex-col md:flex-row gap-7 lg:gap-12 md:items-start">
+          <div className="w-48 sm:w-60 md:w-72 aspect-[2/3] mx-auto md:mx-0 rounded-3xl bg-surface" />
           <div className="flex-1 w-full space-y-4">
-            <div className="h-6 w-40 rounded-full bg-[#211B24]" />
-            <div className="h-12 w-3/4 rounded bg-[#211B24]" />
-            <div className="h-20 w-full rounded-3xl bg-[#211B24]" />
+            <div className="h-4 w-36 rounded bg-surface" />
+            <div className="h-10 w-3/4 rounded bg-surface" />
+            <div className="h-16 w-full rounded-2xl bg-surface" />
           </div>
         </div>
-        <div className="h-64 rounded-[32px] bg-[#211B24]/90" />
+        <div className="h-56 rounded-3xl bg-surface" />
       </div>
     </div>
   );
 }
 
-export default function BatchClient({ slug }) {
+export default function BatchClient({ slug, animeSlugHint = "" }) {
   const {
     data: batchData,
     error,
@@ -33,20 +57,126 @@ export default function BatchClient({ slug }) {
     retry,
   } = useProvider(() => OtakudesuClient.getBatch(slug), [slug]);
 
+  const [animeMeta, setAnimeMeta] = useState({
+    poster: "",
+    score: "",
+    type: "",
+    episodes: "",
+    animeId: "",
+    done: false,
+  });
+  const [posterBypass, setPosterBypass] = useState(false);
+  const [posterFailed, setPosterFailed] = useState(false);
+
+  useEffect(() => {
+    setPosterBypass(false);
+    setPosterFailed(false);
+    setAnimeMeta({
+      poster: "",
+      score: "",
+      type: "",
+      episodes: "",
+      animeId: "",
+      done: false,
+    });
+  }, [slug]);
+
+  // Lengkapi poster & metadata dari detail anime (jika slug diketahui) atau langsung search (anti-404)
+  useEffect(() => {
+    if (!batchData) return;
+
+    const hasPoster = Boolean(batchData.poster || batchData.image);
+    const knownAnimeId = batchData.animeId || animeSlugHint;
+    if (hasPoster && knownAnimeId) {
+      setAnimeMeta((prev) => ({ ...prev, animeId: knownAnimeId, done: true }));
+      return;
+    }
+
+    let alive = true;
+    (async () => {
+      let detail = null;
+
+      // 1. Hanya hit /detail kalau slug anime-nya memang valid & diketahui (dari ?anime= atau API)
+      if (knownAnimeId) {
+        detail = await OtakudesuClient.getDetail(knownAnimeId).catch(
+          () => null,
+        );
+      }
+
+      // 2. Kalau dibuka langsung tanpa ?anime=, langsung search pakai judul (tidak nebak slug -> nol 404)
+      if (!detail?.poster && batchData.title) {
+        const keyword = cleanSearchTitle(batchData.title);
+        if (keyword.length >= 3) {
+          const results = await OtakudesuClient.search(keyword).catch(() => []);
+          const list = Array.isArray(results) ? results : [];
+          const normKeyword = keyword.toLowerCase();
+          const matched =
+            list.find((r) =>
+              String(r.title || "")
+                .toLowerCase()
+                .includes(normKeyword),
+            ) || list[0];
+
+          if (matched) {
+            detail = {
+              animeId: matched.animeId || matched.slug || "",
+              poster: matched.poster || matched.image || "",
+              score: matched.score || "",
+              type: matched.type || "",
+              episodeList: [],
+              episodes: matched.episodes || "",
+            };
+          }
+        }
+      }
+
+      if (!alive) return;
+      setAnimeMeta({
+        poster: detail?.poster || detail?.image || "",
+        score: detail?.score || "",
+        type: detail?.type || "",
+        episodes:
+          detail?.episodeList?.length ||
+          detail?.episodes ||
+          detail?.total_episode ||
+          "",
+        animeId: detail?.animeId || detail?.slug || knownAnimeId || "",
+        done: true,
+      });
+    })();
+
+    return () => {
+      alive = false;
+    };
+  }, [batchData, animeSlugHint]);
+
+  const displayTitle =
+    batchData?.title || prettifySlug(slug) || "Download Batch";
+
+  useEffect(() => {
+    if (batchData) {
+      document.title = `Download Batch ${displayTitle} - MangNime`;
+    }
+  }, [batchData, displayTitle]);
+
   if (loading) return <BatchSkeleton />;
   if (error && error.status !== 404) {
-    return <FetchError error={error} onRetry={retry} />;
+    return (
+      <div className="container mx-auto px-4 md:px-8 max-w-[1280px] pt-8">
+        <FetchError error={error} onRetry={retry} />
+      </div>
+    );
   }
 
   if (!batchData) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[65vh] text-center px-4 bg-[#161218]">
-        <h2 className="text-2xl font-extrabold text-[#FDF6F7] mb-4">
+      <div className="flex flex-col items-center justify-center min-h-[65vh] text-center px-4 space-y-4">
+        <h2 className="text-xl md:text-2xl font-extrabold text-ink">
           Data Batch Tidak Ditemukan
         </h2>
         <Link
           href="/"
-          className="px-6 py-2.5 bg-[#F4B8C6] rounded-full text-[#161218] text-xs font-extrabold"
+          className="px-6 py-2.5 bg-accent rounded-full text-accent-ink text-xs font-bold shadow-vogue-blush"
         >
           Kembali ke Beranda
         </Link>
@@ -54,167 +184,149 @@ export default function BatchClient({ slug }) {
     );
   }
 
+  const resolvedPoster =
+    batchData.poster || batchData.image || animeMeta.poster || "";
+  const resolvedScore = batchData.score || animeMeta.score || "";
+  const resolvedType = batchData.type || animeMeta.type || "";
+  const resolvedEpisodes = batchData.episodes || animeMeta.episodes || "";
+  const resolvedAnimeId =
+    batchData.animeId || animeMeta.animeId || animeSlugHint || "";
+  const formats = batchData.downloadUrl?.formats || [];
+  const showPoster = Boolean(resolvedPoster) && !posterFailed;
+
   return (
-    <div className="min-h-screen bg-[#161218] pb-20 animate-fade-in relative">
-      {/* 1. AMBIENT HERO */}
-      <div className="absolute top-0 left-0 w-full h-[450px] md:h-[550px] z-0 overflow-hidden">
-        <Image
-          src={
-            batchData.poster ||
-            batchData.image ||
-            "https://placehold.co/300x400/211B24/F4B8C6"
-          }
-          alt="Banner"
-          fill
-          unoptimized
-          className="object-cover opacity-25 blur-[45px] scale-125 origin-top"
-          priority
-        />
-        <div className="absolute inset-0 bg-gradient-to-b from-[#161218]/20 via-[#161218]/85 to-[#161218] translate-y-[1px]" />
-      </div>
+    <div className="min-h-screen pb-28 lg:pb-16 animate-fade-in relative">
+      {/* Ambient Soft Backdrop */}
+      {showPoster && (
+        <div className="absolute top-0 left-0 w-full h-[380px] md:h-[460px] z-0 overflow-hidden pointer-events-none">
+          <Image
+            src={resolvedPoster}
+            alt=""
+            fill
+            unoptimized={posterBypass}
+            sizes="160px"
+            className="object-cover opacity-[0.14] dark:opacity-[0.22] blur-3xl scale-125 origin-top"
+            priority
+          />
+          <div className="absolute inset-0 bg-gradient-to-b from-surface/50 via-canvas/85 to-canvas" />
+        </div>
+      )}
 
-      {/* 2. MAIN CONTENT */}
-      <div className="container mx-auto px-4 md:px-8 max-w-[1280px] pt-10 md:pt-14 relative z-10">
-        <Link
-          href={`/anime/${batchData.animeId}`}
-          className="inline-flex items-center gap-2 text-[#F4B8C6] hover:text-[#161218] text-xs md:text-sm font-bold transition-all mb-8 bg-[#211B24] hover:bg-[#F4B8C6] px-5 py-2.5 rounded-full border border-[#F4B8C6]/25 w-max"
-        >
-          <svg
-            className="w-4 h-4"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
+      {/* Main Content */}
+      <div className="container mx-auto px-4 md:px-8 max-w-[1280px] pt-6 md:pt-10 relative z-10">
+        {resolvedAnimeId ? (
+          <DetailBackLink
+            href={`/anime/${resolvedAnimeId}`}
+            className="inline-flex items-center gap-2 text-ink hover:text-accent text-xs font-bold transition-all mb-6 bg-surface/90 hover:bg-tint px-4 py-2 rounded-full border border-subtle dark:border-[#32262C] w-max"
           >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth="2.5"
-              d="M10 19l-7-7m0 0l7-7m-7 7h18"
-            />
-          </svg>
-          Kembali ke Detail Anime
-        </Link>
+            <span className="text-accent">&larr;</span>
+            <span>Kembali ke Detail Anime</span>
+          </DetailBackLink>
+        ) : (
+          <BackButton label="Kembali ke Detail Anime" />
+        )}
 
-        <div className="flex flex-col md:flex-row gap-8 lg:gap-12 md:items-start mb-14">
-          <div className="w-56 sm:w-64 md:w-72 flex-shrink-0 mx-auto md:mx-0">
-            <div className="relative aspect-[2/3] w-full rounded-[24px] overflow-hidden shadow-vogue-card ring-1 ring-[#F4B8C6]/30 bg-[#211B24]">
-              <Image
-                src={
-                  batchData.poster ||
-                  "https://placehold.co/300x400/211B24/F4B8C6?text=No+Image"
-                }
-                alt={batchData.title}
-                fill
-                unoptimized
-                sizes="(max-width: 768px) 220px, 288px"
-                className="object-cover"
-                priority
-              />
+        <div className="flex flex-col md:flex-row gap-7 lg:gap-12 md:items-start mb-10">
+          {/* Poster Slot (shimmer saat menunggu cache, sembunyikan elegan jika memang tidak ada) */}
+          {(showPoster || !animeMeta.done) && (
+            <div className="w-48 sm:w-60 md:w-72 shrink-0 mx-auto md:mx-0">
+              <div className="relative aspect-[2/3] w-full rounded-3xl overflow-hidden shadow-gfx-md border border-subtle dark:border-[#32262C] bg-surface">
+                {showPoster ? (
+                  <Image
+                    src={resolvedPoster}
+                    alt={displayTitle}
+                    fill
+                    unoptimized={posterBypass}
+                    onError={() => {
+                      if (!posterBypass) setPosterBypass(true);
+                      else setPosterFailed(true);
+                    }}
+                    sizes="(max-width: 768px) 220px, 288px"
+                    className="object-cover"
+                    priority
+                  />
+                ) : (
+                  <div className="w-full h-full bg-surface animate-pulse" />
+                )}
+              </div>
             </div>
-          </div>
+          )}
 
-          <div className="flex-1 w-full text-center md:text-left flex flex-col items-center md:items-start md:pt-2">
-            <div className="inline-flex items-center gap-2 bg-[#F4B8C6]/15 text-[#F4B8C6] px-3.5 py-1 rounded-full text-[11px] font-extrabold tracking-wider uppercase border border-[#F4B8C6]/30 mb-3">
-              <svg
-                className="w-3.5 h-3.5"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-                strokeWidth={2.2}
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
-                />
-              </svg>
+          <div className="flex-1 min-w-0 w-full text-center md:text-left flex flex-col items-center md:items-start">
+            <span className="font-mono text-[10px] font-bold uppercase tracking-[0.18em] text-accent mb-2">
               Arsip Download Batch
-            </div>
+            </span>
 
-            <h1 className="text-3xl md:text-5xl font-extrabold text-[#FDF6F7] leading-tight mb-4">
-              {batchData.title}
+            <h1 className="text-2xl sm:text-4xl md:text-5xl font-extrabold text-ink leading-tight mb-4">
+              {displayTitle}
             </h1>
 
-            <div className="flex flex-wrap items-center justify-center md:justify-start gap-2.5 text-xs mb-5">
-              {batchData.score && (
-                <span className="flex items-center gap-1.5 text-[#F7D6C4] bg-[#F4B8C6]/15 px-3.5 py-1.5 rounded-full border border-[#F4B8C6]/30 font-extrabold">
-                  ★ {batchData.score}
+            <div className="flex flex-wrap items-center justify-center md:justify-start gap-2 text-xs mb-4">
+              {resolvedScore && (
+                <span className="bg-ink text-canvas font-mono font-bold px-3 py-1 rounded-full">
+                  ★ {resolvedScore}
                 </span>
               )}
-              {batchData.type && (
-                <span className="px-3.5 py-1.5 rounded-full bg-[#211B24] border border-[#F4B8C6]/20 text-[#FDF6F7] font-bold uppercase tracking-wider">
-                  {batchData.type}
+              {resolvedType && (
+                <span className="px-3 py-1 rounded-full bg-surface border border-subtle dark:border-[#32262C] text-ink font-mono font-bold uppercase">
+                  {resolvedType}
                 </span>
               )}
-              {batchData.episodes && (
-                <span className="px-3.5 py-1.5 rounded-full bg-[#211B24] border border-[#F4B8C6]/20 text-[#AD9CA6] font-bold">
-                  {batchData.episodes} Episode
+              {resolvedEpisodes && (
+                <span className="px-3 py-1 rounded-full bg-surface border border-subtle dark:border-[#32262C] text-muted font-mono font-bold">
+                  {resolvedEpisodes} Episode
                 </span>
               )}
             </div>
 
-            <p className="text-[#AD9CA6] text-sm md:text-base leading-relaxed max-w-2xl">
+            <p className="text-muted text-xs md:text-sm leading-relaxed max-w-2xl">
               Unduh seluruh episode sekaligus dengan berbagai pilihan resolusi
-              dan server tercepat. Pastikan koneksi internet Anda stabil sebelum
-              memulai unduhan.
+              dan server. Pastikan koneksi internet stabil sebelum memulai
+              unduhan.
             </p>
           </div>
         </div>
 
-        {/* 3. LIST DOWNLOAD BATCH */}
-        <div className="bg-[#211B24]/90 border border-[#F4B8C6]/20 rounded-[32px] p-6 md:p-10 shadow-vogue-card">
-          <h3 className="text-2xl font-extrabold text-[#FDF6F7] flex items-center gap-3 mb-8 pb-4 border-b border-[#F4B8C6]/15">
-            <svg
-              className="w-5 h-5 text-[#F4B8C6]"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              strokeWidth={2.2}
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
-              />
-            </svg>
+        {/* List Download Batch */}
+        <div className="bg-surface/90 dark:bg-[#191317] border border-subtle dark:border-[#2C2227] rounded-3xl p-5 md:p-8 shadow-gfx-sm">
+          <h3 className="text-lg md:text-2xl font-extrabold text-ink mb-6 pb-4 border-b border-subtle dark:border-[#2B2126]">
             Pilih Kualitas{" "}
-            <span className="font-serif italic font-normal text-[#F4B8C6]">
+            <span className="font-serif italic font-normal text-accent">
               Resolusi
             </span>
           </h3>
 
-          {batchData.downloadUrl?.formats &&
-          batchData.downloadUrl.formats.length > 0 ? (
-            <div className="space-y-10">
-              {batchData.downloadUrl.formats.map((format, fIdx) => (
+          {formats.length > 0 ? (
+            <div className="space-y-8">
+              {formats.map((format, fIdx) => (
                 <div key={fIdx}>
-                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#E88D9E] mb-4">
+                  <h4 className="font-mono text-xs font-bold uppercase tracking-wider text-accent mb-3.5">
                     {format.title}
                   </h4>
 
-                  <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-5">
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     {format.qualities.map((quality, qIdx) => (
                       <div
                         key={qIdx}
-                        className="bg-[#161218]/90 border border-[#F4B8C6]/15 rounded-3xl p-5 hover:border-[#F4B8C6]/45 transition-all"
+                        className="bg-canvas/85 dark:bg-[#221A1F] border border-subtle dark:border-[#32262C] rounded-2xl p-4 hover:border-strong transition-colors"
                       >
-                        <div className="flex justify-between items-center mb-4 pb-3 border-b border-[#F4B8C6]/10">
-                          <span className="text-lg font-extrabold text-[#FDF6F7]">
+                        <div className="flex justify-between items-center mb-3.5 pb-2.5 border-b border-subtle dark:border-[#2E2329]">
+                          <span className="text-base font-extrabold text-ink">
                             {quality.title}
                           </span>
-                          <span className="text-[11px] font-bold text-[#F4B8C6] bg-[#F4B8C6]/15 px-3 py-1 rounded-full border border-[#F4B8C6]/30">
+                          <span className="font-mono text-[10px] font-bold text-accent bg-tint dark:bg-accent/15 px-2.5 py-0.5 rounded-full border border-strong/50 dark:border-accent/30">
                             {quality.size || "ZIP/RAR"}
                           </span>
                         </div>
 
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                           {quality.urls.map((link, lIdx) => (
                             <a
                               key={lIdx}
                               href={link.url}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="text-[11px] font-bold bg-[#211B24] hover:bg-[#F4B8C6] text-[#FDF6F7] hover:text-[#161218] px-3 py-2 rounded-full transition-all border border-[#F4B8C6]/15 text-center truncate"
+                              className="text-[11px] font-bold bg-surface dark:bg-[#191317] hover:bg-accent text-ink hover:text-accent-ink px-2.5 py-2 rounded-full transition-colors border border-subtle dark:border-[#32262C] text-center truncate"
                               title={link.title}
                             >
                               {link.title}
@@ -228,7 +340,7 @@ export default function BatchClient({ slug }) {
               ))}
             </div>
           ) : (
-            <div className="text-center py-14 text-[#AD9CA6] border border-[#F4B8C6]/10 rounded-2xl bg-[#161218]/50">
+            <div className="text-center py-12 text-muted text-xs border border-subtle dark:border-[#2E2329] rounded-2xl bg-canvas/50">
               Link download belum tersedia untuk batch ini.
             </div>
           )}

@@ -1,171 +1,140 @@
 "use client";
-import { useState, useEffect, useCallback, useRef } from "react";
-import Image from "next/image";
-import Link from "next/link";
 
-export default function HeroCarousel({ items }) {
-  const [currentIndex, setCurrentIndex] = useState(0);
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import Image from "next/image";
+
+const FALLBACK_POSTER =
+  "https://placehold.co/400x600/241B20/F27898?text=MangNime";
+const AUTO_INTERVAL_MS = 7000;
+
+function formatEpisodeBadge(ep) {
+  if (ep == null || ep === "") return null;
+  const raw = String(ep).trim();
+  const num = raw.match(/\d+(?:\.\d+)?/);
+  return num ? `EP ${num[0]}` : raw.toUpperCase();
+}
+
+function normalizeSlide(item, idx) {
+  const slug = item?.animeId || item?.slug || "";
+  const href = item?.url || (slug ? `/anime/${slug}` : "#");
+  const watchHref = item?.episodeId ? `/episode/${item.episodeId}` : href;
+  const epBadge = formatEpisodeBadge(
+    item?.episodes ?? item?.eps ?? item?.episode ?? item?.latestEpisode,
+  );
+  const day = item?.releaseDay || item?.day || item?.latestReleaseDate || "";
+  const status = item?.status || "ONGOING";
+
+  return {
+    key: slug || `spotlight-${idx}`,
+    title: item?.title || "Judul Tidak Tersedia",
+    poster: item?.poster || item?.image || FALLBACK_POSTER,
+    epBadge,
+    day,
+    status,
+    href,
+    watchHref,
+    synopsis:
+      item?.synopsis ||
+      item?.description ||
+      "Tayangan terbaru musim ini dengan subtitle Indonesia siap ditonton langsung tanpa gangguan.",
+  };
+}
+
+export default function HeroCarousel({
+  animes,
+  items,
+  slides,
+  featured,
+  data,
+}) {
+  const list = useMemo(() => {
+    const raw = animes || items || slides || featured || data || [];
+    if (!Array.isArray(raw)) return [];
+    return raw.slice(0, 5).map(normalizeSlide);
+  }, [animes, items, slides, featured, data]);
+
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [isPaused, setIsPaused] = useState(false);
   const touchStartX = useRef(null);
 
-  const nextSlide = useCallback(() => {
-    setCurrentIndex((prev) => (prev === items.length - 1 ? 0 : prev + 1));
-  }, [items.length]);
+  const count = list.length;
+  const safeIndex = count > 0 ? activeIndex % count : 0;
+  const nextIndex = count > 1 ? (safeIndex + 1) % count : safeIndex;
+  const current = list[safeIndex];
+  const nextSlide = list[nextIndex];
 
-  const prevSlide = useCallback(() => {
-    setCurrentIndex((prev) => (prev === 0 ? items.length - 1 : prev - 1));
-  }, [items.length]);
+  const goNext = useCallback(() => {
+    if (count <= 1) return;
+    setActiveIndex((prev) => (prev + 1) % count);
+  }, [count]);
+
+  const goPrev = useCallback(() => {
+    if (count <= 1) return;
+    setActiveIndex((prev) => (prev - 1 + count) % count);
+  }, [count]);
 
   useEffect(() => {
-    if (!items || items.length === 0) return;
-    const timer = setInterval(nextSlide, 7000);
+    if (count <= 1 || isPaused) return;
+    const timer = setInterval(goNext, AUTO_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [items, nextSlide]);
-
-  if (!items || items.length === 0) return null;
-
-  const currentAnime = items[currentIndex];
-  const targetUrl = `/anime/${currentAnime.animeId || currentAnime.slug || currentAnime.id}`;
-  const imageUrl = currentAnime.poster || currentAnime.image;
+  }, [count, isPaused, safeIndex, goNext]);
 
   const handleTouchStart = (e) => {
-    touchStartX.current = e.touches[0].clientX;
+    touchStartX.current = e.touches[0]?.clientX ?? null;
   };
 
   const handleTouchEnd = (e) => {
     if (touchStartX.current === null) return;
-    const deltaX = e.changedTouches[0].clientX - touchStartX.current;
-    if (deltaX > 50) prevSlide();
-    else if (deltaX < -50) nextSlide();
+    const dx = (e.changedTouches[0]?.clientX ?? 0) - touchStartX.current;
     touchStartX.current = null;
+    if (Math.abs(dx) < 36) return;
+    if (dx < 0) goNext();
+    else goPrev();
   };
 
-  const slideNum = String(currentIndex + 1).padStart(2, "0");
-  const totalNum = String(items.length).padStart(2, "0");
+  if (!current) return null;
+
+  const indexLabel = String(safeIndex + 1).padStart(2, "0");
+  const totalLabel = String(count).padStart(2, "0");
 
   return (
-    <div
+    <section
+      aria-label="Spotlight Anime"
+      onMouseEnter={() => setIsPaused(true)}
+      onMouseLeave={() => setIsPaused(false)}
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
-      className="relative w-full min-h-[540px] md:h-[78vh] max-h-[740px] overflow-hidden bg-[#161218] border-b border-[#F4B8C6]/15 select-none flex items-center"
+      className="w-full border-b border-subtle/80"
     >
-      {/* 1. Ambient Backdrop Image */}
-      <div className="absolute inset-0 z-0">
-        <Image
-          src={imageUrl}
-          alt={currentAnime.title || "Hero Background"}
-          fill
-          unoptimized
-          priority={currentIndex === 0}
-          className="object-cover object-center opacity-30 blur-2xl scale-110 transition-all duration-700"
-        />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#161218] via-[#161218]/75 to-[#161218]/35" />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#161218] via-[#161218]/70 to-transparent" />
-      </div>
-
-      {/* 2. Outlined Masthead Watermark */}
-      <div className="absolute top-4 left-1/2 -translate-x-1/2 font-serif text-[75px] sm:text-[130px] lg:text-[175px] font-bold tracking-[0.14em] text-stroke-vogue pointer-events-none select-none leading-none z-0 opacity-75">
-        MANGNIME
-      </div>
-
-      {/* 3. Konten Utama */}
-      <div className="relative z-10 container mx-auto px-4 md:px-8 max-w-[1400px] py-12 md:py-0">
-        <div className="flex flex-col md:flex-row items-center justify-between gap-10 lg:gap-16">
-          {/* KIRI: Editorial Typography & Controls */}
-          <div className="flex-1 max-w-2xl space-y-4 md:space-y-5">
-            {/* Editorial Issue Badge */}
-            <div className="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-[#211B24]/90 border border-[#F4B8C6]/30 backdrop-blur-md">
-              <span className="relative flex h-2 w-2">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#F4B8C6] opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-[#F4B8C6]"></span>
-              </span>
-              <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#F4B8C6]">
-                Spotlight #{slideNum} • Sedang Populer
+      <div className="container mx-auto max-w-[1400px] px-4 md:px-8 pt-5 pb-6 lg:py-8">
+        {/* =========================================================
+            MOBILE LAYOUT (< lg) — Kembali rapi & sejajar padding container
+           ========================================================= */}
+        <div className="lg:hidden space-y-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 font-mono text-[10px] font-bold uppercase tracking-[0.18em] text-muted">
+              <span className="w-1.5 h-1.5 rounded-full bg-accent" />
+              <span>
+                Spotlight <strong className="text-ink">{indexLabel}</strong> /{" "}
+                {totalLabel}
               </span>
             </div>
 
-            {/* Judul Utama */}
-            <h1 className="text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-extrabold text-[#FDF6F7] leading-[1.08] tracking-tight line-clamp-2 md:line-clamp-3">
-              {currentAnime.title}
-            </h1>
-
-            {/* Metadata Pills dengan Ikon Fungsional */}
-            <div className="flex flex-wrap items-center gap-2.5 text-xs font-bold pt-1">
-              {currentAnime.score && (
-                <span className="px-3 py-1 rounded-full bg-[#F4B8C6]/15 border border-[#F4B8C6]/35 text-[#F7D6C4] flex items-center gap-1.5">
-                  <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 20 20">
-                    <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
-                  </svg>
-                  {currentAnime.score}
-                </span>
-              )}
-              {currentAnime.status && (
-                <span className="px-3 py-1 rounded-full bg-[#211B24] border border-[#E88D9E]/30 text-[#F4B8C6]">
-                  {currentAnime.status}
-                </span>
-              )}
-              {currentAnime.type && (
-                <span className="px-3 py-1 rounded-full bg-[#211B24] border border-[#B8C4D4]/30 text-[#B8C4D4]">
-                  {currentAnime.type}
-                </span>
-              )}
-              {(currentAnime.episodes || currentAnime.episode) && (
-                <span className="px-3 py-1 rounded-full bg-white/[0.05] border border-white/10 text-[#FDF6F7]">
-                  Ep {currentAnime.episodes || currentAnime.episode}
-                </span>
-              )}
-            </div>
-
-            {/* Sinopsis */}
-            <p className="text-xs sm:text-sm md:text-base text-[#AD9CA6] line-clamp-2 md:line-clamp-3 leading-relaxed max-w-xl">
-              {currentAnime.synopsis ||
-                "Saksikan anime terbaik dengan resolusi tinggi dan subtitle Indonesia, hanya di MangNime."}
-            </p>
-
-            {/* Tombol CTA + Navigasi Panah Kiri & Kanan */}
-            <div className="pt-3 flex flex-wrap items-center gap-3.5">
-              <Link
-                href={targetUrl}
-                className="inline-flex items-center justify-center gap-2.5 bg-[#F4B8C6] hover:bg-[#f8c7d3] text-[#161218] font-extrabold text-xs md:text-sm px-7 py-3.5 rounded-full shadow-vogue-blush active:scale-95 transition-all"
-              >
-                <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24">
-                  <path d="M8 5v14l11-7z" />
-                </svg>
-                Mulai Nonton
-              </Link>
-
-              <Link
-                href={targetUrl}
-                className="inline-flex items-center justify-center gap-2 bg-[#211B24]/90 hover:bg-[#2B232F] text-[#FDF6F7] border border-[#F4B8C6]/25 font-bold text-xs md:text-sm px-6 py-3.5 rounded-full active:scale-95 transition-all"
-              >
-                <span>Detail Anime</span>
-                <svg
-                  className="w-4 h-4 text-[#F4B8C6]"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                  strokeWidth={2}
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M13 7l5 5m0 0l-5 5m5-5H6"
-                  />
-                </svg>
-              </Link>
-
-              {/* PANAH KIRI & KANAN HORIZONTAL */}
-              <div className="flex items-center gap-2 ml-auto md:ml-4 bg-[#211B24]/90 border border-[#F4B8C6]/20 rounded-full p-1">
+            {count > 1 && (
+              <div className="flex items-center gap-1.5">
                 <button
-                  onClick={prevSlide}
-                  className="w-9 h-9 rounded-full hover:bg-[#F4B8C6] text-[#FDF6F7] hover:text-[#161218] flex items-center justify-center transition-all active:scale-90"
-                  aria-label="Slide Sebelumnya"
+                  type="button"
+                  onClick={goPrev}
+                  aria-label="Slide sebelumnya"
+                  className="w-8 h-8 rounded-full bg-surface border border-subtle text-ink hover:text-accent flex items-center justify-center active:scale-90 transition-all"
                 >
                   <svg
-                    className="w-4 h-4"
+                    className="w-3.5 h-3.5"
                     fill="none"
-                    stroke="currentColor"
                     viewBox="0 0 24 24"
-                    strokeWidth={2.2}
+                    stroke="currentColor"
+                    strokeWidth={2.3}
                   >
                     <path
                       strokeLinecap="round"
@@ -174,22 +143,18 @@ export default function HeroCarousel({ items }) {
                     />
                   </svg>
                 </button>
-
-                <span className="font-serif italic text-xs text-[#F4B8C6] px-2">
-                  {slideNum} / {totalNum}
-                </span>
-
                 <button
-                  onClick={nextSlide}
-                  className="w-9 h-9 rounded-full hover:bg-[#F4B8C6] text-[#FDF6F7] hover:text-[#161218] flex items-center justify-center transition-all active:scale-90"
-                  aria-label="Slide Selanjutnya"
+                  type="button"
+                  onClick={goNext}
+                  aria-label="Slide berikutnya"
+                  className="w-8 h-8 rounded-full bg-surface border border-subtle text-ink hover:text-accent flex items-center justify-center active:scale-90 transition-all"
                 >
                   <svg
-                    className="w-4 h-4"
+                    className="w-3.5 h-3.5"
                     fill="none"
-                    stroke="currentColor"
                     viewBox="0 0 24 24"
-                    strokeWidth={2.2}
+                    stroke="currentColor"
+                    strokeWidth={2.3}
                   >
                     <path
                       strokeLinecap="round"
@@ -199,49 +164,371 @@ export default function HeroCarousel({ items }) {
                   </svg>
                 </button>
               </div>
-            </div>
+            )}
           </div>
 
-          {/* KANAN: Editorial Magazine Cover Poster */}
-          <div className="hidden md:block relative shrink-0 mr-4">
-            <div className="absolute inset-0 translate-x-3 translate-y-3 rounded-[26px] border border-[#F4B8C6]/25 bg-[#211B24]/40 pointer-events-none" />
+          <div className="flex items-center gap-4">
+            <Link
+              href={current.href}
+              prefetch={false}
+              className="relative w-[114px] sm:w-[132px] aspect-[2/3] shrink-0 rounded-2xl overflow-hidden bg-surface border border-subtle shadow-gfx-md"
+            >
+              {list.map((slide, idx) => (
+                <Image
+                  key={slide.key}
+                  src={slide.poster}
+                  alt={slide.title}
+                  fill
+                  unoptimized
+                  priority={idx === 0}
+                  sizes="140px"
+                  className={`object-cover transition-opacity duration-500 ${
+                    idx === safeIndex ? "opacity-100" : "opacity-0"
+                  }`}
+                />
+              ))}
+              {current.epBadge && (
+                <span className="absolute top-2 left-2 z-10 px-2 py-0.5 rounded-full bg-surface/90 dark:bg-[#161013]/90 backdrop-blur-sm border border-subtle font-mono text-[9px] font-bold text-ink">
+                  {current.epBadge}
+                </span>
+              )}
+            </Link>
 
-            <div className="relative w-60 lg:w-68 aspect-[2/3] rounded-[24px] overflow-hidden bg-[#211B24] ring-1 ring-[#F4B8C6]/35 shadow-vogue-card">
-              <Image
-                src={imageUrl}
-                alt={currentAnime.title}
-                fill
-                unoptimized
-                priority={currentIndex === 0}
-                className="object-cover"
-              />
-              <div className="absolute inset-2.5 rounded-[16px] border border-white/20 pointer-events-none" />
-              <div className="absolute inset-0 bg-gradient-to-t from-[#161218]/80 via-transparent to-transparent" />
+            <div key={current.key} className="min-w-0 flex-1 space-y-3">
+              <div
+                style={{ "--stagger-delay": "0ms" }}
+                className="hero-stagger flex flex-wrap items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.14em]"
+              >
+                <span className="text-accent">{current.status}</span>
+                {current.day && (
+                  <>
+                    <span className="text-muted/60">·</span>
+                    <span className="text-muted">{current.day}</span>
+                  </>
+                )}
+              </div>
 
-              <div className="absolute bottom-4 inset-x-4 flex items-center justify-between text-[11px] text-[#FDF6F7]/90 font-serif italic">
-                <span>MangNime Featured</span>
-                <span>#{slideNum}</span>
+              <h1
+                style={{ "--stagger-delay": "45ms" }}
+                className="hero-stagger text-lg sm:text-2xl font-extrabold text-ink leading-snug tracking-tight line-clamp-3"
+              >
+                {current.title}
+              </h1>
+
+              <div
+                style={{ "--stagger-delay": "90ms" }}
+                className="hero-stagger flex flex-wrap items-center gap-2 pt-0.5"
+              >
+                <Link
+                  href={current.watchHref}
+                  prefetch={false}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-accent hover:opacity-90 text-accent-ink text-xs font-bold shadow-vogue-blush active:scale-95 transition-all"
+                >
+                  <svg className="w-3 h-3 fill-current" viewBox="0 0 20 20">
+                    <path d="M4 4l12 6-12 6z" />
+                  </svg>
+                  <span>Tonton</span>
+                </Link>
+                <Link
+                  href={current.href}
+                  prefetch={false}
+                  className="inline-flex items-center gap-1 px-4 py-2 rounded-full bg-surface hover:bg-tint border border-subtle text-ink text-xs font-bold active:scale-95 transition-all"
+                >
+                  <span>Detail</span>
+                  <span>&rarr;</span>
+                </Link>
               </div>
             </div>
           </div>
+
+          {count > 1 && (
+            <div className="flex items-center gap-1.5 pt-1">
+              {list.map((slide, idx) => {
+                const isActive = idx === safeIndex;
+                return (
+                  <button
+                    key={slide.key}
+                    type="button"
+                    onClick={() => setActiveIndex(idx)}
+                    aria-label={`Pilih ${slide.title}`}
+                    className={`h-1 rounded-full overflow-hidden transition-all duration-300 ${
+                      isActive
+                        ? "w-8 bg-strong/40 dark:bg-white/20"
+                        : "w-2 bg-strong/40 dark:bg-white/20 hover:bg-strong/70"
+                    }`}
+                  >
+                    {isActive && (
+                      <span
+                        key={`mob-prog-${safeIndex}`}
+                        style={{
+                          animationPlayState: isPaused ? "paused" : "running",
+                        }}
+                        className="block w-full h-full bg-accent rounded-full hero-progress"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* =========================================================
+            DESKTOP LAYOUT (lg+) — Aligned Editorial Cinema Stage (Tanpa Sidebar)
+           ========================================================= */}
+        <div className="hidden lg:block relative rounded-[28px] overflow-hidden bg-surface dark:bg-[#181216] border border-subtle dark:border-[#2C2227] shadow-gfx-sm">
+          {/* Atmospheric Blurred Poster Backdrop */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 overflow-hidden"
+          >
+            {list.map((slide, idx) => (
+              <div
+                key={`bg-${slide.key}`}
+                className={`absolute inset-y-0 right-0 w-[64%] transition-opacity duration-700 ease-out ${
+                  idx === safeIndex
+                    ? "opacity-[0.22] dark:opacity-[0.34]"
+                    : "opacity-0"
+                }`}
+              >
+                <Image
+                  src={slide.poster}
+                  alt=""
+                  fill
+                  unoptimized
+                  sizes="60vw"
+                  className="object-cover object-center scale-110 blur-2xl saturate-125"
+                />
+              </div>
+            ))}
+            {/* Smooth Directional Fade agar sisi kiri teks bersih & tajam */}
+            <div className="absolute inset-0 bg-gradient-to-r from-[#FDFAFA] via-[#FDFAFA]/90 to-[#FDFAFA]/20 dark:from-[#181216] dark:via-[#181216]/90 dark:to-[#181216]/25" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#FDFAFA]/90 via-transparent to-[#FDFAFA]/20 dark:from-[#181216]/95 dark:via-transparent dark:to-[#181216]/30" />
+          </div>
+
+          {/* Main 2-Zone Stage */}
+          <div className="relative z-10 px-9 xl:px-12 pt-8 pb-6 flex flex-col justify-between min-h-[385px] xl:min-h-[410px] gap-6">
+            <div className="grid grid-cols-12 items-center gap-8 my-auto">
+              {/* KIRI: EDITORIAL COPY */}
+              <div key={current.key} className="col-span-7 space-y-4">
+                <div
+                  style={{ "--stagger-delay": "0ms" }}
+                  className="hero-stagger flex flex-wrap items-center gap-2.5 font-mono text-[10px] font-bold uppercase tracking-[0.16em]"
+                >
+                  <span className="inline-flex items-center gap-1.5 text-muted">
+                    <span className="w-1.5 h-1.5 rounded-full bg-accent" />
+                    Spotlight <strong className="text-ink">
+                      {indexLabel}
+                    </strong>{" "}
+                    / {totalLabel}
+                  </span>
+                  <span className="text-strong/60">·</span>
+                  <span className="px-2.5 py-0.5 rounded-full bg-accent/15 text-accent">
+                    {current.status}
+                  </span>
+                  {current.day && (
+                    <span className="text-muted">{current.day}</span>
+                  )}
+                  {current.epBadge && (
+                    <>
+                      <span className="text-strong/60">·</span>
+                      <span className="text-ink">{current.epBadge}</span>
+                    </>
+                  )}
+                </div>
+
+                <h1
+                  style={{ "--stagger-delay": "45ms" }}
+                  className="hero-stagger text-3xl xl:text-[44px] font-extrabold text-ink tracking-tight leading-[1.08] line-clamp-2 max-w-2xl"
+                >
+                  {current.title}
+                </h1>
+
+                <p
+                  style={{ "--stagger-delay": "90ms" }}
+                  className="hero-stagger text-xs xl:text-sm text-muted leading-relaxed line-clamp-2 max-w-lg"
+                >
+                  {current.synopsis}
+                </p>
+
+                <div
+                  style={{ "--stagger-delay": "135ms" }}
+                  className="hero-stagger flex items-center gap-2.5 pt-2"
+                >
+                  <Link
+                    href={current.watchHref}
+                    prefetch={false}
+                    className="group inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-accent hover:opacity-90 text-accent-ink text-xs xl:text-sm font-bold shadow-vogue-blush active:scale-95 transition-all"
+                  >
+                    <svg
+                      className="w-3.5 h-3.5 fill-current transition-transform duration-200 group-hover:translate-x-0.5"
+                      viewBox="0 0 20 20"
+                    >
+                      <path d="M4 4l12 6-12 6z" />
+                    </svg>
+                    <span>Tonton Sekarang</span>
+                  </Link>
+
+                  <Link
+                    href={current.href}
+                    prefetch={false}
+                    className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-canvas/90 dark:bg-[#241B20] hover:bg-tint dark:hover:bg-[#30242B] border border-subtle dark:border-[#34272E] text-ink text-xs xl:text-sm font-bold active:scale-95 transition-all"
+                  >
+                    <span>Detail</span>
+                    <span className="text-accent">&rarr;</span>
+                  </Link>
+                </div>
+              </div>
+
+              {/* KANAN: ACTIVE POSTER + NEXT SLIDE PEEK */}
+              <div className="col-span-5 flex items-center justify-end pr-2 xl:pr-4">
+                <div className="relative flex items-center">
+                  {/* Next Poster Peek di belakang kanan (klik langsung pindah slide) */}
+                  {count > 1 && nextSlide && (
+                    <button
+                      type="button"
+                      onClick={goNext}
+                      aria-label={`Berikutnya: ${nextSlide.title}`}
+                      className="group relative -mr-10 z-0 order-2 w-[150px] xl:w-[168px] aspect-[2/3] rounded-2xl overflow-hidden bg-canvas dark:bg-[#241B20] border border-subtle dark:border-[#34272E] opacity-55 hover:opacity-80 translate-x-6 scale-95 hover:scale-[0.98] transition-all duration-300 shadow-gfx-sm"
+                    >
+                      <Image
+                        src={nextSlide.poster}
+                        alt=""
+                        fill
+                        unoptimized
+                        sizes="180px"
+                        className="object-cover"
+                      />
+                      <div className="absolute inset-0 bg-canvas/35 dark:bg-[#120D10]/45 group-hover:bg-transparent transition-colors" />
+                    </button>
+                  )}
+
+                  {/* Active Featured Poster */}
+                  <Link
+                    href={current.href}
+                    prefetch={false}
+                    className="group relative z-10 order-1 w-[196px] xl:w-[218px] aspect-[2/3] rounded-2xl overflow-hidden bg-canvas dark:bg-[#241B20] border border-subtle dark:border-[#382B32] shadow-[0_22px_48px_-14px_rgba(34,23,28,0.32)] dark:shadow-[0_26px_56px_-12px_rgba(0,0,0,0.88)] transition-transform duration-300 hover:scale-[1.02]"
+                  >
+                    {list.map((slide, idx) => (
+                      <Image
+                        key={`stage-${slide.key}`}
+                        src={slide.poster}
+                        alt={slide.title}
+                        fill
+                        unoptimized
+                        priority={idx === 0}
+                        sizes="240px"
+                        className={`object-cover transition-[opacity,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                          idx === safeIndex
+                            ? "opacity-100 scale-100"
+                            : "opacity-0 scale-105 pointer-events-none"
+                        }`}
+                      />
+                    ))}
+
+                    {current.epBadge && (
+                      <span className="absolute top-3 left-3 z-10 px-2.5 py-1 rounded-full bg-surface/90 dark:bg-[#140F12]/90 backdrop-blur-md border border-subtle dark:border-[#34272E] font-mono text-[10px] font-bold text-ink">
+                        {current.epBadge}
+                      </span>
+                    )}
+                  </Link>
+                </div>
+              </div>
+            </div>
+
+            {/* BOTTOM CONTROL BAR: Compact Horizontal Slide Switcher + Prev/Next */}
+            {count > 1 && (
+              <div className="pt-4 border-t border-subtle/70 dark:border-[#2B2126] flex items-center justify-between gap-4">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  {list.map((slide, idx) => {
+                    const isActive = idx === safeIndex;
+                    return (
+                      <button
+                        key={`tab-${slide.key}`}
+                        type="button"
+                        onClick={() => setActiveIndex(idx)}
+                        aria-label={`Spotlight ${idx + 1}: ${slide.title}`}
+                        className={`relative h-8 rounded-full overflow-hidden flex items-center gap-2 px-3 border transition-all duration-300 ${
+                          isActive
+                            ? "bg-canvas dark:bg-[#251C21] border-strong/70 dark:border-[#3B2D34] text-ink max-w-[240px]"
+                            : "bg-transparent border-transparent text-muted hover:text-ink hover:bg-canvas/60 dark:hover:bg-[#221A1F]"
+                        }`}
+                      >
+                        <span
+                          className={`font-mono text-[10px] font-bold shrink-0 ${
+                            isActive ? "text-accent" : "text-muted"
+                          }`}
+                        >
+                          {String(idx + 1).padStart(2, "0")}
+                        </span>
+                        {isActive && (
+                          <span className="text-[11px] font-bold truncate">
+                            {slide.title}
+                          </span>
+                        )}
+                        {isActive && (
+                          <span
+                            key={`tab-prog-${safeIndex}`}
+                            style={{
+                              animationPlayState: isPaused
+                                ? "paused"
+                                : "running",
+                            }}
+                            className="pointer-events-none absolute bottom-0 inset-x-0 h-[2px] bg-accent hero-progress"
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={goPrev}
+                    aria-label="Slide sebelumnya"
+                    className="w-8 h-8 rounded-full bg-canvas/90 dark:bg-[#241B20] hover:bg-tint dark:hover:bg-[#30242B] border border-subtle dark:border-[#34272E] text-ink/80 hover:text-accent flex items-center justify-center active:scale-90 transition-all"
+                  >
+                    <svg
+                      className="w-3.5 h-3.5"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                      strokeWidth={2.3}
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M15 19l-7-7 7-7"
+                      />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={goNext}
+                    aria-label="Slide berikutnya"
+                    className="w-8 h-8 rounded-full bg-canvas/90 dark:bg-[#241B20] hover:bg-tint dark:hover:bg-[#30242B] border border-subtle dark:border-[#34272E] text-ink/80 hover:text-accent flex items-center justify-center active:scale-90 transition-all"
+                  >
+                    <svg
+                      className="w-3.5 h-3.5"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                      strokeWidth={2.3}
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M9 5l7 7-7 7"
+                      />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
-
-      {/* 4. Indikator Bar Bawah */}
-      <div className="absolute bottom-4 left-4 md:left-8 flex items-center gap-2 z-20">
-        {items.map((_, idx) => (
-          <button
-            key={idx}
-            onClick={() => setCurrentIndex(idx)}
-            className={`transition-all duration-300 rounded-full h-1.5 ${
-              currentIndex === idx
-                ? "w-9 bg-[#F4B8C6]"
-                : "w-2 bg-white/20 hover:bg-white/40"
-            }`}
-            aria-label={`Slide ${idx + 1}`}
-          />
-        ))}
-      </div>
-    </div>
+    </section>
   );
 }

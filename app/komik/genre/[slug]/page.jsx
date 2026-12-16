@@ -19,55 +19,41 @@ export default async function KomikGenreDetailPage({ params, searchParams }) {
     .replace(/\b\w/g, (l) => l.toUpperCase());
 
   return (
-    <div className="min-h-screen bg-[#161218] pt-8 pb-20 px-4 md:px-8">
-      <div className="container mx-auto max-w-[1400px] animate-fade-in space-y-10">
-        <div className="bg-[#211B24]/90 border border-[#F4B8C6]/20 rounded-[32px] p-7 md:p-11 relative overflow-hidden shadow-vogue-card flex flex-col md:flex-row justify-between items-center gap-6">
-          <div className="relative z-10 text-center md:text-left space-y-1.5">
-            <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#B8C4D4]">
-              Kategori Genre Komik
+    <div className="container mx-auto max-w-[1400px] px-4 md:px-8 pt-6 pb-16 space-y-8 animate-fade-in">
+      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-subtle">
+        <div className="space-y-1.5">
+          <span className="font-mono text-[10px] font-bold uppercase tracking-[0.18em] text-accent block">
+            Kategori Genre Komik
+          </span>
+          <h1 className="text-3xl md:text-5xl font-extrabold text-ink tracking-tight">
+            Genre{" "}
+            <span className="font-serif italic font-normal text-accent">
+              {displayTitle}
             </span>
-            <h1 className="text-3xl md:text-5xl font-extrabold text-[#FDF6F7]">
-              Genre{" "}
-              <span className="font-serif italic font-normal text-[#F4B8C6]">
-                {displayTitle}
-              </span>
-            </h1>
-            <p className="text-[#AD9CA6] text-xs md:text-sm">
-              Menampilkan daftar komik pilihan dengan genre {displayTitle}.
-            </p>
-          </div>
-
-          <Link
-            href="/komik/genres"
-            className="relative z-10 flex items-center gap-2 bg-[#161218] hover:bg-[#F4B8C6] border border-[#F4B8C6]/25 text-[#FDF6F7] hover:text-[#161218] px-5 py-2.5 rounded-full text-xs font-extrabold transition-all"
-          >
-            <svg
-              className="w-4 h-4"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth="2.5"
-                d="M10 19l-7-7m0 0l7-7m-7 7h18"
-              />
-            </svg>
-            Semua Genre
-          </Link>
+          </h1>
+          <p className="text-muted text-xs md:text-sm">
+            Menampilkan daftar komik pilihan dengan genre {displayTitle}.
+          </p>
         </div>
 
-        <PaginatedKomikList
-          key={`${genreSlug}-${page}`}
-          source="genre"
-          genreSlug={genreSlug}
-          page={page}
-          basePath={`/komik/genre/${genreSlug}`}
-          gridClass="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-5 md:gap-7"
-          emptyText="Tidak ada komik ditemukan untuk genre ini."
-        />
-      </div>
+        <Link
+          href="/komik/genres"
+          prefetch={false}
+          className="self-start sm:self-auto inline-flex items-center gap-2 bg-surface hover:bg-tint border border-strong/70 text-ink hover:text-accent px-4 py-2 rounded-full text-xs font-bold transition-all active:scale-95 shrink-0"
+        >
+          <span>&larr;</span>
+          <span>Semua Genre</span>
+        </Link>
+      </header>
+
+      <PaginatedKomikList
+        key={`${genreSlug}-${page}`}
+        source="genre"
+        genreSlug={genreSlug}
+        page={page}
+        basePath={`/komik/genre/${genreSlug}`}
+        emptyText="Tidak ada komik ditemukan untuk genre ini."
+      />
     </div>
   );
 }

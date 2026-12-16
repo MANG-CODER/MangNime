@@ -40,29 +40,37 @@ export default function Pagination({
   };
 
   return (
-    <div className="flex items-center justify-center gap-2.5 mt-12">
+    <nav
+      aria-label="Navigasi Halaman"
+      className="flex items-center justify-center gap-2 sm:gap-3 mt-10"
+    >
       {hasPrevPage ? (
         <Link
           href={buildUrl(prevPage)}
-          className="px-5 py-2.5 rounded-full bg-[#211B24] border border-[#F4B8C6]/20 text-xs font-bold text-[#FDF6F7] hover:bg-[#F4B8C6] hover:text-[#161218] transition-all"
+          prefetch={false}
+          className="px-4 sm:px-5 py-2.5 rounded-full bg-surface hover:bg-tint border border-strong/70 text-xs font-bold text-ink hover:text-accent transition-all active:scale-95"
         >
-          &larr; Sebelumnya
+          &larr; <span className="hidden sm:inline">Sebelumnya</span>
+          <span className="sm:hidden">Prev</span>
         </Link>
       ) : (
         <button
+          type="button"
           disabled
-          className="px-5 py-2.5 rounded-full bg-[#211B24]/40 border border-white/5 text-xs font-bold text-[#AD9CA6]/40 cursor-not-allowed"
+          className="px-4 sm:px-5 py-2.5 rounded-full bg-surface/50 border border-subtle text-xs font-bold text-muted/45 cursor-not-allowed"
         >
-          &larr; Sebelumnya
+          &larr; <span className="hidden sm:inline">Sebelumnya</span>
+          <span className="sm:hidden">Prev</span>
         </button>
       )}
 
-      <div className="px-6 py-2.5 rounded-full bg-[#211B24] border border-[#F4B8C6]/35 text-xs font-extrabold text-[#F4B8C6] flex items-center shadow-vogue-card">
-        <span>Halaman {currentPage}</span>
+      <div className="px-5 py-2.5 rounded-full bg-surface border border-strong/70 font-mono text-xs font-bold text-ink flex items-center shadow-gfx-sm">
+        <span className="text-muted mr-1.5 font-sans font-semibold">Hal.</span>
+        <span className="text-accent">{currentPage}</span>
         {totalPages > 1 && (
           <>
-            <span className="text-[#AD9CA6] mx-2">/</span>
-            <span className="text-[#FDF6F7]">{totalPages}</span>
+            <span className="text-strong mx-1.5">/</span>
+            <span>{totalPages}</span>
           </>
         )}
       </div>
@@ -70,18 +78,22 @@ export default function Pagination({
       {hasNextPage ? (
         <Link
           href={buildUrl(nextPage)}
-          className="px-5 py-2.5 rounded-full bg-[#211B24] border border-[#F4B8C6]/20 text-xs font-bold text-[#FDF6F7] hover:bg-[#F4B8C6] hover:text-[#161218] transition-all"
+          prefetch={false}
+          className="px-4 sm:px-5 py-2.5 rounded-full bg-accent hover:opacity-90 text-xs font-bold text-accent-ink shadow-vogue-blush transition-all active:scale-95"
         >
-          Selanjutnya &rarr;
+          <span className="hidden sm:inline">Selanjutnya</span>
+          <span className="sm:hidden">Next</span> &rarr;
         </Link>
       ) : (
         <button
+          type="button"
           disabled
-          className="px-5 py-2.5 rounded-full bg-[#211B24]/40 border border-white/5 text-xs font-bold text-[#AD9CA6]/40 cursor-not-allowed"
+          className="px-4 sm:px-5 py-2.5 rounded-full bg-surface/50 border border-subtle text-xs font-bold text-muted/45 cursor-not-allowed"
         >
-          Selanjutnya &rarr;
+          <span className="hidden sm:inline">Selanjutnya</span>
+          <span className="sm:hidden">Next</span> &rarr;
         </button>
       )}
-    </div>
+    </nav>
   );
 }

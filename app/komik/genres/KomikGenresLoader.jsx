@@ -5,7 +5,6 @@ import FetchError from "@/components/ui/FetchError";
 import { KomikClient } from "@/services/komikApi.client";
 import { useProvider } from "@/hooks/useProvider";
 
-// Ambil daftar genre di browser, lalu serahkan ke GenreFilterClient dengan prop yang sama seperti dulu.
 export default function KomikGenresLoader() {
   const { data, error, loading, retry } = useProvider(
     () => KomikClient.getGenres(),
@@ -14,17 +13,22 @@ export default function KomikGenresLoader() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#161218]">
-        <div className="flex flex-col items-center justify-center py-32 text-[#F4B8C6]">
-          <span className="w-9 h-9 border-[3px] border-[#F4B8C6] border-t-transparent rounded-full animate-spin mb-4" />
-          <p className="text-xs text-[#AD9CA6]">Memuat data genre...</p>
+      <div className="container mx-auto max-w-[1400px] px-4 md:px-8 pt-6 pb-16 space-y-8">
+        <div className="h-20 w-64 rounded-2xl bg-surface animate-pulse" />
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+          {Array.from({ length: 15 }).map((_, i) => (
+            <div
+              key={i}
+              className="h-12 rounded-2xl bg-surface border border-subtle animate-pulse"
+            />
+          ))}
         </div>
       </div>
     );
   }
   if (error) {
     return (
-      <div className="min-h-screen bg-[#161218] pt-8 px-4 md:px-8">
+      <div className="container mx-auto max-w-[1400px] px-4 md:px-8 pt-8">
         <FetchError error={error} onRetry={retry} />
       </div>
     );

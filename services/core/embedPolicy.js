@@ -1,21 +1,19 @@
-// Kebijakan penyematan (iframe) server video.
-//
-// Beberapa host video melarang disematkan di situs lain lewat header CSP
-// `frame-ancestors` (contoh: desustream.com hanya mengizinkan otakudesu.blog).
-// Itu ditegakkan oleh browser: nggak bisa dilewati dari sisi klien (referrer / sandbox
-// tidak ngaruh) dan JS di halaman juga nggak bisa mendeteksi frame yang diblok.
-// Karena itu kita cuma bisa: (1) tahu host mana yang diblok, (2) pakai server lain,
-// (3) kasih tombol "buka di tab baru" (membuka langsung di tab tetap diizinkan).
+// Hanya host milik Otakudesu yang melarang iframe dari situs lain
+export const NO_EMBED_HOSTS = ["desustream.com", "desustream.net"];
 
-// Host yang terbukti melarang disematkan. Tambahkan host baru di sini saat console
-// menampilkan: Framing 'https://HOST/' violates ... "frame-ancestors ..."
-export const NO_EMBED_HOSTS = ["desustream.com"];
+// Urutan prioritas server pengganti otomatis yang ramah iframe
+export const PREFERRED_SERVERS = [
+  "vidhide",
+  "filedon",
+  "mega",
+  "pdrain",
+  "streamwish",
+  "filemoon",
+];
 
-// Urutan prioritas server pengganti (cocok sebagian, huruf kecil). Hanya "vidhide" yang
-// terlihat jalan di pemakaian situs ini; sisanya mengikuti urutan dari API.
-export const PREFERRED_SERVERS = ["vidhide"];
+// Hindari nama server bawaan Otakudesu saat auto-fallback
+const SKIP_FALLBACK_NAMES = ["ondesu", "odstream", "desustream"];
 
-// Hanya http(s). Mencegah "javascript:" / "data:" dari data pihak ketiga dipakai sebagai src/href.
 export function safeHttpUrl(url) {
   try {
     const u = new URL(String(url));
@@ -43,30 +41,37 @@ export function canEmbed(url) {
 }
 
 /**
- * Kandidat server pengganti dari daftar kualitas API.
- * Urutan: server yang diprioritaskan dulu, lalu kualitas tertinggi. Maks `max` kandidat
- * (tiap kandidat = 1 request, jadi dibatasi supaya hemat jatah).
+ * Kandidat server pengganti untuk auto-fallback ketika server default diblokir iframe.
  */
 export function pickFallbackServers(qualities, max = 3) {
   const seen = new Set();
   const rows = [];
+
   for (const q of Array.isArray(qualities) ? qualities : []) {
     for (const s of Array.isArray(q?.serverList) ? q.serverList : []) {
       if (!s?.serverId || seen.has(s.serverId)) continue;
+      if (String(s.serverId).startsWith("http") && !canEmbed(s.serverId)) {
+        continue;
+      }
+      const lowerName = String(s.title || "").toLowerCase();
+      if (SKIP_FALLBACK_NAMES.some((skip) => lowerName.includes(skip))) {
+        continue;
+      }
       seen.add(s.serverId);
       rows.push({
         serverId: s.serverId,
-        title: s.title || "server",
+        title: s.label || `${s.title || "Server"} (${q?.title || ""})`.trim(),
+        rawTitle: lowerName,
         quality: parseInt(q?.title, 10) || 0,
       });
     }
   }
+
   const rank = (r) => {
-    const i = PREFERRED_SERVERS.findIndex((p) =>
-      r.title.toLowerCase().includes(p),
-    );
+    const i = PREFERRED_SERVERS.findIndex((p) => r.rawTitle.includes(p));
     return i === -1 ? PREFERRED_SERVERS.length : i;
   };
+
   return rows
     .sort((a, b) => rank(a) - rank(b) || b.quality - a.quality)
     .slice(0, max);

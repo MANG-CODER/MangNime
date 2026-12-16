@@ -2,160 +2,147 @@ import Image from "next/image";
 import Link from "next/link";
 
 export const metadata = {
-  title: "Tentang Kami - MangNime",
-  description: "Kenali lebih dekat platform streaming anime & komik MangNime.",
+  title: "Tentang MangNime",
+  description:
+    "Tentang MangNime — katalog nonton anime subtitle Indonesia dan baca komik yang ringan dan rapi.",
 };
+
+const HIGHLIGHTS = [
+  {
+    num: "01",
+    title: "Anime Sub Indo",
+    desc: "Episode ongoing, arsip tamat, jadwal tayang harian, pilihan resolusi, multi-server, dan Mode Bioskop.",
+  },
+  {
+    num: "02",
+    title: "Manga, Manhwa & Manhua",
+    desc: "Reader vertikal bersih dengan lompat chapter cepat, mode layar lebar, dan filter multi-genre.",
+  },
+  {
+    num: "03",
+    title: "Simpan & Riwayat Lokal",
+    desc: "Bookmark dan posisi terakhir menonton/membaca tercatat otomatis di perangkatmu tanpa wajib login.",
+  },
+  {
+    num: "04",
+    title: "Ringan di HP & Desktop",
+    desc: "Mendukung Light & Dark Mode adaptif dengan navigasi gestur yang nyaman dipakai satu tangan.",
+  },
+];
 
 export default function AboutPage() {
   return (
-    <div className="min-h-screen bg-[#161218] pb-20 pt-8 animate-fade-in relative overflow-hidden">
-      <div className="container mx-auto px-4 md:px-8 max-w-[1100px] relative z-10 space-y-10">
-        {/* Header Title */}
-        <div className="text-center space-y-2">
-          <span className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#E88D9E]">
-            Editorial Profile
-          </span>
-          <h1 className="text-3xl md:text-5xl font-extrabold text-[#FDF6F7]">
-            Tentang{" "}
-            <span className="font-serif italic font-normal text-[#F4B8C6]">
-              MangNime
-            </span>
-          </h1>
-          <p className="text-[#AD9CA6] text-xs md:text-sm">
-            Platform Streaming Anime &amp; Baca Komik Tanpa Iklan.
-          </p>
-        </div>
-
-        {/* SHOWCASE BANNER IMAGE */}
-        <div className="relative w-full aspect-[21/9] rounded-[32px] overflow-hidden shadow-vogue-card border border-[#F4B8C6]/25 group">
+    <div className="container mx-auto max-w-3xl px-4 md:px-6 pt-6 pb-20 space-y-8 animate-fade-in">
+      {/* 1. Editorial Cover Artwork (utuh tanpa terpotong & tanpa teks menumpuk) */}
+      <figure className="space-y-3">
+        <div className="w-full rounded-3xl overflow-hidden border border-subtle bg-surface shadow-gfx-md">
           <Image
             src="/img/GFX.jpg"
-            alt="MangNime GFX Showcase"
-            fill
-            className="object-cover group-hover:scale-105 transition-transform duration-700"
+            alt="MangNime"
+            width={1600}
+            height={900}
             priority
+            sizes="(max-width: 768px) 100vw, 768px"
+            className="w-full h-auto block"
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#161218] via-transparent to-transparent opacity-80" />
         </div>
+        <figcaption className="flex items-center justify-between px-1 font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-muted">
+          <span className="text-accent">Tentang MangNime</span>
+          <span>Anime &amp; Komik Sub Indo</span>
+        </figcaption>
+      </figure>
 
-        {/* Konten Teks */}
-        <div className="bg-[#211B24]/90 border border-[#F4B8C6]/20 rounded-[32px] p-6 md:p-10 shadow-vogue-card space-y-8 text-[#FDF6F7]/85 text-sm md:text-base leading-relaxed">
-          <div>
-            <h2 className="text-xl md:text-2xl font-extrabold text-[#FDF6F7] mb-3 flex items-center gap-3">
-              <span className="w-2 h-2 rounded-full bg-[#F4B8C6]" />
-              Siapa Kami?
-            </h2>
-            <p className="mb-3 text-[#AD9CA6]">
-              Selamat datang di{" "}
-              <strong className="text-[#FDF6F7]">MangNime</strong>! Kami adalah
-              wadah bagi para penggemar kultur pop Jepang, Korea, dan
-              Tiongkok—khususnya anime serta komik—yang menginginkan pengalaman
-              menonton dan membaca yang bersih, modern, dan tanpa hambatan.
-            </p>
-            <p className="text-[#AD9CA6]">
-              Berawal dari kecintaan terhadap anime dan keresahan terhadap iklan
-              pop-up yang mengganggu, MangNime dibangun dari nol untuk
-              memberikan alternatif platform hiburan yang fungsional sekaligus
-              memanjakan mata secara visual.
-            </p>
-          </div>
+      {/* 2. Intro Singkat */}
+      <header className="space-y-3 px-0.5">
+        <h1 className="text-3xl sm:text-4xl md:text-5xl font-extrabold text-ink tracking-tight leading-[1.08]">
+          Nonton &amp; baca tanpa{" "}
+          <span className="font-serif italic font-normal text-accent">
+            ribet.
+          </span>
+        </h1>
+        <p className="text-sm md:text-[15px] text-muted leading-relaxed">
+          MangNime dibuat dengan satu tujuan sederhana: menyatukan katalog anime
+          subtitle Indonesia dan komik (manga, manhwa, manhua) dalam antarmuka
+          yang rapi, ringan dibuka di HP, dan bebas pop-up internal yang
+          mengganggu.
+        </p>
 
-          <div>
-            <h2 className="text-xl md:text-2xl font-extrabold text-[#FDF6F7] mb-3 flex items-center gap-3">
-              <span className="w-2 h-2 rounded-full bg-[#B8C4D4]" />
-              Visi &amp; Misi
-            </h2>
-            <p className="mb-4 text-[#AD9CA6]">
-              Kami percaya bahwa menikmati anime dan komik haruslah menjadi
-              kegiatan bersantai yang menyenangkan:
-            </p>
-            <ul className="list-disc list-inside space-y-2 text-[#AD9CA6] ml-2">
-              <li>
-                <strong className="text-[#FDF6F7]">
-                  Desain Editorial Modern:
-                </strong>{" "}
-                Menyajikan antarmuka gelap yang nyaman di mata dan responsif di
-                perangkat mobile maupun desktop.
-              </li>
-              <li>
-                <strong className="text-[#FDF6F7]">Kualitas Terbaik:</strong>{" "}
-                Menyediakan berbagai pilihan resolusi video hingga HD dengan
-                multi-server yang andal.
-              </li>
-              <li>
-                <strong className="text-[#FDF6F7]">Akses Mudah:</strong>{" "}
-                Pencarian cepat, penyimpanan riwayat otomatis, serta fitur
-                Bookmark instan.
-              </li>
-            </ul>
-          </div>
+        <div className="flex flex-wrap items-center gap-2 pt-2">
+          <Link
+            href="/ongoing"
+            className="px-5 py-2.5 rounded-full bg-accent hover:opacity-90 text-accent-ink text-xs font-bold shadow-vogue-blush active:scale-95 transition-all"
+          >
+            Jelajahi Anime
+          </Link>
+          <Link
+            href="/komik/popular"
+            className="px-5 py-2.5 rounded-full bg-surface hover:bg-tint border border-strong/70 text-ink text-xs font-bold transition-colors"
+          >
+            Jelajahi Komik
+          </Link>
+        </div>
+      </header>
 
-          {/* SECTION HUBUNGI KAMI */}
-          <div>
-            <h2 className="text-xl md:text-2xl font-extrabold text-[#FDF6F7] mb-3 flex items-center gap-3">
-              <span className="w-2 h-2 rounded-full bg-[#E88D9E]" />
-              Hubungi Kami
-            </h2>
-            <p className="mb-5 text-[#AD9CA6]">
-              Ada pertanyaan, masukan desain, atau ingin bekerja sama? Jangan
-              ragu menghubungi tim MangNime melalui email resmi kami:
-            </p>
-            <a
-              href="mailto:pani131335@gmail.com"
-              className="inline-flex items-center gap-3.5 bg-[#161218] hover:bg-[#F4B8C6]/15 border border-[#F4B8C6]/25 px-6 py-4 rounded-2xl transition-all group"
+      {/* 3. Unified 2x2 Hairline Matrix (1 wadah bersih, bukan kartu terpisah) */}
+      <section className="rounded-3xl bg-surface/90 border border-subtle overflow-hidden shadow-gfx-sm">
+        <div className="grid grid-cols-1 sm:grid-cols-2 divide-y divide-subtle sm:divide-y-0">
+          {HIGHLIGHTS.map((item, idx) => (
+            <div
+              key={item.num}
+              className={`p-5 sm:p-6 space-y-2 ${
+                idx < 2 ? "sm:border-b sm:border-subtle" : ""
+              } ${idx % 2 === 0 ? "sm:border-r sm:border-subtle" : ""}`}
             >
-              <div className="w-10 h-10 rounded-xl bg-[#F4B8C6]/15 border border-[#F4B8C6]/30 flex items-center justify-center text-[#F4B8C6] shrink-0">
-                <svg
-                  className="w-5 h-5"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="2"
-                    d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"
-                  />
-                </svg>
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm sm:text-[15px] font-extrabold text-ink">
+                  {item.title}
+                </h2>
+                <span className="font-mono text-[10px] font-bold text-accent">
+                  {item.num}
+                </span>
               </div>
-              <div>
-                <div className="text-[11px] text-[#AD9CA6]">Email Resmi</div>
-                <div className="text-[#FDF6F7] font-extrabold group-hover:text-[#F4B8C6] transition-colors">
-                  pani131335@gmail.com
-                </div>
-              </div>
-            </a>
-          </div>
-
-          <div className="p-6 bg-[#161218] rounded-2xl border border-[#F4B8C6]/15 text-center">
-            <p className="font-serif italic text-sm md:text-base text-[#F4B8C6]">
-              &ldquo;Terima kasih telah memilih MangNime sebagai tempat Anda
-              menikmati cerita favorit. Kami akan terus berkembang untuk
-              komunitas ini.&rdquo;
-            </p>
-            <p className="font-bold text-xs text-[#FDF6F7] mt-2">
-              — MangCoder by Mamang Organization
-            </p>
-          </div>
+              <p className="text-xs sm:text-[13px] text-muted leading-relaxed">
+                {item.desc}
+              </p>
+            </div>
+          ))}
         </div>
+      </section>
 
-        {/* Tombol Navigasi */}
-        <div className="flex flex-wrap items-center justify-center gap-3.5">
-          <Link
-            href="/report"
-            className="inline-flex items-center gap-2 px-7 py-3 bg-[#211B24] border border-[#F4B8C6]/25 hover:border-[#F4B8C6] rounded-full text-[#FDF6F7] text-xs font-extrabold transition-all"
-          >
-            Lapor Link Rusak
+      {/* 4. Catatan Sumber Konten (ringkas) */}
+      <section className="px-1 py-4 border-y border-subtle flex flex-col sm:flex-row sm:items-baseline gap-2 sm:gap-6">
+        <span className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-accent shrink-0">
+          Sumber Konten
+        </span>
+        <p className="text-xs sm:text-[13px] text-muted leading-relaxed">
+          MangNime hanya berfungsi sebagai indeks dari penyedia publik pihak
+          ketiga dan tidak menyimpan file video maupun gambar komik di server
+          sendiri. Permintaan penghapusan hak cipta resmi dapat dikirim lewat
+          halaman laporan.
+        </p>
+      </section>
+
+      {/* 5. Footer Links */}
+      <footer className="flex flex-wrap items-center justify-between gap-4 px-1">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-bold text-muted">
+          <Link href="/guide" className="hover:text-accent transition-colors">
+            Panduan
           </Link>
-          <Link
-            href="/"
-            className="inline-flex px-7 py-3 bg-[#F4B8C6] hover:bg-[#f8c7d3] rounded-full text-[#161218] text-xs font-extrabold shadow-vogue-blush transition-all"
-          >
-            Kembali ke Beranda
+          <Link href="/terms" className="hover:text-accent transition-colors">
+            Ketentuan
+          </Link>
+          <Link href="/policy" className="hover:text-accent transition-colors">
+            Privasi &amp; DMCA
           </Link>
         </div>
-      </div>
+
+        <Link
+          href="/report"
+          className="text-xs font-bold text-accent hover:underline"
+        >
+          Lapor Masalah &rarr;
+        </Link>
+      </footer>
     </div>
   );
 }

@@ -1,37 +1,54 @@
 import Image from "next/image";
-import Button from "@/components/ui/Button";
+import Link from "next/link";
+
+export const metadata = {
+  title: "Halaman Tidak Ditemukan (404) - MangNime",
+};
 
 export default function NotFound() {
   return (
-    <div className="flex flex-col items-center justify-center min-h-[75vh] text-center space-y-5 px-4 animate-fade-in">
-      <div className="relative w-60 h-60 md:w-72 md:h-72 hover:scale-105 transition-transform duration-500">
-        <Image
-          src="/img/404icon.svg"
-          alt="Halaman Tidak Ditemukan"
-          fill
-          className="object-contain drop-shadow-2xl"
-          priority
-        />
-      </div>
+    <div className="container mx-auto max-w-xl px-4 py-16 md:py-24 text-center animate-fade-in">
+      <div className="bg-surface/95 border border-subtle rounded-[32px] p-8 sm:p-12 shadow-gfx-md space-y-5">
+        <div className="relative w-32 h-32 sm:w-40 sm:h-40 mx-auto">
+          <Image
+            src="/img/404icon.svg"
+            alt="404 Not Found"
+            fill
+            priority
+            className="object-contain"
+          />
+        </div>
 
-      <div className="space-y-2">
-        <h1 className="font-serif italic text-7xl md:text-8xl font-bold text-[#F4B8C6]">
-          404
-        </h1>
-        <h2 className="text-2xl md:text-3xl font-extrabold text-[#FDF6F7]">
-          Halaman Tidak Ditemukan
-        </h2>
-      </div>
+        <div className="space-y-2">
+          <span className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-accent block">
+            Error // 404
+          </span>
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-ink tracking-tight">
+            Halaman{" "}
+            <span className="font-serif italic font-normal text-accent">
+              Tidak Ditemukan
+            </span>
+          </h1>
+          <p className="text-xs sm:text-sm text-muted max-w-sm mx-auto leading-relaxed">
+            Tautan yang kamu buka mungkin sudah berpindah, berubah alamat, atau
+            memang belum pernah ada di MangNime.
+          </p>
+        </div>
 
-      <p className="text-[#AD9CA6] max-w-md leading-relaxed text-sm">
-        Waduh, sepertinya kamu tersesat di isekai. Coba kembali ke beranda untuk
-        menjelajahi katalog anime dan komik lainnya.
-      </p>
-
-      <div className="pt-2">
-        <Button href="/" variant="primary" size="md">
-          Kembali ke Beranda
-        </Button>
+        <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+          <Link
+            href="/"
+            className="px-6 py-3 rounded-full bg-accent hover:opacity-90 text-accent-ink text-xs font-bold shadow-vogue-blush active:scale-95 transition-all"
+          >
+            Kembali ke Beranda
+          </Link>
+          <Link
+            href="/search"
+            className="px-6 py-3 rounded-full bg-canvas hover:bg-tint border border-strong/70 text-ink text-xs font-bold transition-colors"
+          >
+            Cari Judul
+          </Link>
+        </div>
       </div>
     </div>
   );

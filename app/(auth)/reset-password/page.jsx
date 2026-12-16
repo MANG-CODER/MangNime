@@ -1,152 +1,180 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/utils/supabase/client";
-import Link from "next/link";
-import Image from "next/image";
+import AuthGlassShell from "@/components/auth/AuthGlassShell";
 
 export default function ResetPasswordPage() {
+  const router = useRouter();
+  const supabaseRef = useRef(null);
+  if (!supabaseRef.current) supabaseRef.current = createClient();
+  const supabase = supabaseRef.current;
+
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [alertInfo, setAlertInfo] = useState({
-    show: false,
-    type: "",
-    text: "",
-  });
+  const [errorMsg, setErrorMsg] = useState("");
+  const [done, setDone] = useState(false);
 
-  const router = useRouter();
-  const supabase = createClient();
+  useEffect(() => {
+    document.title = "Atur Ulang Kata Sandi - MangNime";
+  }, []);
 
-  const handleUpdatePassword = async (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    setErrorMsg("");
+
     if (password.length < 6) {
-      return setAlertInfo({
-        show: true,
-        type: "error",
-        text: "Password baru minimal 6 karakter!",
-      });
+      setErrorMsg("Kata sandi baru minimal 6 karakter.");
+      return;
     }
     if (password !== confirmPassword) {
-      return setAlertInfo({
-        show: true,
-        type: "error",
-        text: "Konfirmasi password tidak cocok!",
-      });
+      setErrorMsg("Konfirmasi kata sandi tidak cocok.");
+      return;
     }
 
     setLoading(true);
-    setAlertInfo({ show: false, type: "", text: "" });
-
-    const { error } = await supabase.auth.updateUser({
-      password: password,
-    });
+    const { error } = await supabase.auth.updateUser({ password });
 
     if (error) {
-      setAlertInfo({
-        show: true,
-        type: "error",
-        text:
-          error.message ||
-          "Gagal memperbarui password. Silakan minta ulang tautan reset.",
-      });
-    } else {
-      setAlertInfo({
-        show: true,
-        type: "success",
-        text: "Password berhasil diperbarui! Mengalihkan ke Beranda...",
-      });
-      setTimeout(() => {
-        router.push("/");
-        router.refresh();
-      }, 2000);
+      setErrorMsg(
+        error.message ||
+          "Tautan pemulihan sudah kedaluwarsa atau tidak valid. Minta tautan baru.",
+      );
+      setLoading(false);
+      return;
     }
+
+    setDone(true);
     setLoading(false);
+    setTimeout(() => {
+      router.push("/profile");
+      router.refresh();
+    }, 1800);
   };
 
   return (
-    <div className="min-h-[82vh] bg-[#161218] flex items-center justify-center relative px-4 py-12">
-      <div className="w-full max-w-md bg-[#211B24]/90 backdrop-blur-2xl border border-[#F4B8C6]/25 rounded-[32px] p-8 md:p-10 shadow-vogue-card relative z-10 animate-fade-in">
-        <div className="flex justify-center mb-6">
-          <Link href="/">
-            <Image
-              src="/img/logo.svg"
-              alt="MangNime"
-              width={160}
-              height={44}
-              className="object-contain"
-            />
-          </Link>
-        </div>
-
-        <div className="text-center mb-7">
-          <h1 className="text-2xl md:text-3xl font-extrabold text-[#FDF6F7]">
-            Atur{" "}
-            <span className="font-serif italic font-normal text-[#F4B8C6]">
-              Password Baru
+    <AuthGlassShell
+      mode="login"
+      badgeText="MANGNIME // SECURITY"
+      noteTitle="Amankan Akunmu Kembali"
+      noteBody="Gunakan kombinasi kata sandi baru minimal 6 karakter yang mudah diingat namun aman untuk akun MangNime kamu."
+    >
+      <div className="space-y-5">
+        <header className="space-y-1">
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-ink tracking-tight leading-tight">
+            Kata sandi{" "}
+            <span className="font-serif italic font-normal text-accent">
+              baru
             </span>
           </h1>
-          <p className="text-xs text-[#AD9CA6] mt-1">
-            Silakan masukkan password baru untuk akun MangNime Anda.
+          <p className="text-xs sm:text-sm text-muted">
+            Buat kata sandi baru untuk mengamankan akun MangNime kamu.
           </p>
-        </div>
+        </header>
 
-        {alertInfo.show && (
-          <div
-            className={`mb-6 p-4 rounded-2xl border text-xs leading-relaxed flex items-start gap-3 ${
-              alertInfo.type === "error"
-                ? "bg-[#E88D9E]/10 border-[#E88D9E]/40 text-[#E88D9E]"
-                : "bg-[#F4B8C6]/10 border-[#F4B8C6]/40 text-[#F4B8C6]"
-            }`}
-          >
-            <span className="font-extrabold shrink-0">
-              {alertInfo.type === "error" ? "!" : "✓"}
-            </span>
-            <span>{alertInfo.text}</span>
+        {done ? (
+          <div className="space-y-4 py-1">
+            <div className="px-4 py-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-700 dark:text-emerald-300 text-xs font-bold leading-relaxed">
+              Kata sandi berhasil diperbarui! Mengarahkan ke profil...
+            </div>
+            <Link
+              href="/profile"
+              className="w-full h-11 inline-flex items-center justify-center rounded-full bg-accent hover:opacity-90 text-accent-ink text-xs sm:text-sm font-bold shadow-vogue-blush active:scale-[0.98] transition-all"
+            >
+              Buka Profil
+            </Link>
           </div>
-        )}
+        ) : (
+          <form onSubmit={handleSubmit} className="space-y-3">
+            <div className="relative">
+              <label htmlFor="reset-pass" className="sr-only">
+                Kata Sandi Baru
+              </label>
+              <svg
+                className="w-4 h-4 text-muted absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                strokeWidth={1.9}
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
+                />
+              </svg>
+              <input
+                id="reset-pass"
+                type={showPassword ? "text" : "password"}
+                required
+                minLength={6}
+                autoComplete="new-password"
+                disabled={loading}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Kata sandi baru (minimal 6 karakter)"
+                className="w-full h-11 pl-11 pr-16 rounded-full bg-white/75 dark:bg-white/[0.07] border border-black/[0.06] dark:border-white/[0.08] focus:bg-white dark:focus:bg-white/[0.11] focus:border-accent/65 text-xs sm:text-sm text-ink placeholder:text-muted outline-none transition-all disabled:opacity-60"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                className="absolute right-3.5 top-1/2 -translate-y-1/2 px-2 py-1 text-[11px] font-bold text-muted hover:text-accent transition-colors"
+              >
+                {showPassword ? "Tutup" : "Lihat"}
+              </button>
+            </div>
 
-        <form onSubmit={handleUpdatePassword} className="space-y-4">
-          <div>
-            <label className="block text-xs font-bold uppercase tracking-wider text-[#AD9CA6] mb-1.5">
-              Password Baru
-            </label>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Minimal 6 karakter"
-              className="w-full bg-[#161218] border border-[#F4B8C6]/20 text-[#FDF6F7] text-sm rounded-2xl px-4 py-3 outline-none focus:border-[#F4B8C6] transition-all"
-              required
-            />
-          </div>
+            <div className="relative">
+              <label htmlFor="reset-confirm" className="sr-only">
+                Konfirmasi Kata Sandi
+              </label>
+              <svg
+                className="w-4 h-4 text-muted absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                strokeWidth={1.9}
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"
+                />
+              </svg>
+              <input
+                id="reset-confirm"
+                type={showPassword ? "text" : "password"}
+                required
+                minLength={6}
+                autoComplete="new-password"
+                disabled={loading}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Ketik ulang kata sandi baru"
+                className="w-full h-11 pl-11 pr-4 rounded-full bg-white/75 dark:bg-white/[0.07] border border-black/[0.06] dark:border-white/[0.08] focus:bg-white dark:focus:bg-white/[0.11] focus:border-accent/65 text-xs sm:text-sm text-ink placeholder:text-muted outline-none transition-all disabled:opacity-60"
+              />
+            </div>
 
-          <div>
-            <label className="block text-xs font-bold uppercase tracking-wider text-[#AD9CA6] mb-1.5">
-              Konfirmasi Password Baru
-            </label>
-            <input
-              type="password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              placeholder="Ulangi password baru"
-              className="w-full bg-[#161218] border border-[#F4B8C6]/20 text-[#FDF6F7] text-sm rounded-2xl px-4 py-3 outline-none focus:border-[#F4B8C6] transition-all"
-              required
-            />
-          </div>
+            {errorMsg && (
+              <div className="px-4 py-2.5 rounded-2xl bg-accent/15 border border-accent/35 text-accent text-xs font-bold">
+                {errorMsg}
+              </div>
+            )}
 
-          <div className="pt-2">
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-3.5 bg-[#F4B8C6] hover:bg-[#f8c7d3] text-[#161218] font-extrabold text-xs md:text-sm rounded-full shadow-vogue-blush active:scale-95 transition-all disabled:opacity-50"
+              className="w-full h-11 rounded-full bg-accent hover:opacity-90 text-accent-ink text-xs sm:text-sm font-bold shadow-vogue-blush active:scale-[0.98] transition-all disabled:opacity-50"
             >
-              {loading ? "MENYIMPAN..." : "SIMPAN PASSWORD BARU"}
+              {loading ? "Menyimpan..." : "Simpan Kata Sandi Baru"}
             </button>
-          </div>
-        </form>
+          </form>
+        )}
       </div>
-    </div>
+    </AuthGlassShell>
   );
 }

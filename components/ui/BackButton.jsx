@@ -12,7 +12,6 @@ function normalizePath(url) {
   return url.split(/[?#]/)[0].replace(/\/+$/, "") || "/";
 }
 
-// Route baca/nonton yang nggak boleh masuk stack & nggak boleh jadi tujuan "Kembali"
 function isPlayerOrReader(url) {
   const pathname = normalizePath(url);
   if (
@@ -46,7 +45,6 @@ function readStack() {
     const raw = sessionStorage.getItem(STACK_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
     if (!Array.isArray(parsed)) return [];
-    // Bersihkan sekalian kalau ada sisa entry episode/chapter lama di sessionStorage
     return parsed.filter((u) => typeof u === "string" && !isPlayerOrReader(u));
   } catch {
     return [];
@@ -62,7 +60,6 @@ function writeStack(stack) {
 }
 
 function pushNavHistory(url) {
-  // Halaman nonton/baca JANGAN pernah dimasukkan ke stack
   if (isPlayerOrReader(url)) return;
 
   const stack = readStack();
@@ -112,7 +109,6 @@ function NavHistoryInner() {
   return null;
 }
 
-// Sudah dipasang di app/layout.jsx
 export function NavHistoryTracker() {
   return (
     <Suspense fallback={null}>
@@ -121,9 +117,6 @@ export function NavHistoryTracker() {
   );
 }
 
-// Pakai ini untuk tombol "Kembali ke Detail Anime/Komik" di halaman Episode & Chapter.
-// Kalau user memang datang dari halaman detail tsb -> router.back() (entry nonton/baca terhapus).
-// Kalau user datang langsung dari Home/Google -> replace (entry nonton/baca ditimpa detail).
 export function DetailBackLink({ href, className, title, children }) {
   const router = useRouter();
 
@@ -176,22 +169,22 @@ export default function BackButton({ href, fallback, label = "Kembali" }) {
     <button
       type="button"
       onClick={handleBack}
-      className="group inline-flex items-center gap-2 text-[#F4B8C6] text-xs md:text-sm hover:text-[#161218] transition-all mb-8 font-bold bg-[#211B24] hover:bg-[#F4B8C6] px-4 py-2 rounded-full border border-[#F4B8C6]/25 backdrop-blur-md w-max"
+      className="group inline-flex items-center gap-2 text-ink hover:text-accent text-xs md:text-sm transition-all mb-6 font-bold bg-surface/90 hover:bg-tint px-4 py-2 rounded-full border border-strong/60 backdrop-blur-md w-max active:scale-95"
     >
       <svg
-        className="w-4 h-4 transition-transform group-hover:-translate-x-0.5"
+        className="w-3.5 h-3.5 text-accent transition-transform group-hover:-translate-x-0.5"
         fill="none"
         stroke="currentColor"
         viewBox="0 0 24 24"
+        strokeWidth={2.4}
       >
         <path
           strokeLinecap="round"
           strokeLinejoin="round"
-          strokeWidth="2.5"
           d="M10 19l-7-7m0 0l7-7m-7 7h18"
         />
       </svg>
-      {label}
+      <span>{label}</span>
     </button>
   );
 }

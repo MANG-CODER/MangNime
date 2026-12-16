@@ -2,14 +2,11 @@
 
 import AnimeCard from "@/components/anime/AnimeCard";
 import Pagination from "@/components/ui/Pagination";
-import ScrollReveal from "@/components/ui/ScrollReveal";
 import GridSkeleton from "@/components/ui/GridSkeleton";
 import FetchError from "@/components/ui/FetchError";
 import { OtakudesuClient } from "@/services/providers/otakudesu.client";
 import { useProvider } from "@/hooks/useProvider";
 
-// Dipakai bareng oleh /ongoing, /completed, dan /genre/[slug].
-// Server component cuma kirim string `source` (fungsi nggak bisa dilempar dari server ke client).
 const LOADERS = {
   ongoing: (page) => OtakudesuClient.getOngoing(page),
   completed: (page) => OtakudesuClient.getCompleted(page),
@@ -42,8 +39,11 @@ export default function PaginatedAnimeList({
 
   if (list.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center py-20 text-[#AD9CA6] border border-[#F4B8C6]/15 rounded-3xl bg-[#211B24]/60">
-        <p className="text-sm">{emptyText}</p>
+      <div className="flex flex-col items-center justify-center py-16 text-center border border-subtle rounded-3xl bg-surface/75 px-4">
+        <p className="font-serif italic text-lg text-ink mb-1">
+          Belum ada data
+        </p>
+        <p className="text-xs text-muted">{emptyText}</p>
       </div>
     );
   }
@@ -52,7 +52,7 @@ export default function PaginatedAnimeList({
     <>
       <div
         key={`${source}-${page}`}
-        className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-5 md:gap-7"
+        className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-4 md:gap-5"
       >
         {list.map((anime, idx) => {
           const uniqueKey =
@@ -60,11 +60,7 @@ export default function PaginatedAnimeList({
             anime.slug ||
             anime.anime_id ||
             `${keyPrefix}-${idx}`;
-          return (
-            <ScrollReveal key={uniqueKey}>
-              <AnimeCard anime={anime} index={idx} />
-            </ScrollReveal>
-          );
+          return <AnimeCard key={uniqueKey} anime={anime} index={idx} />;
         })}
       </div>
 
