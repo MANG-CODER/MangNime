@@ -1,9 +1,9 @@
-"use client";
+﻿"use client";
 
 import { getTTLSeconds, getMaxStaleSeconds } from "./ttl";
 
 // v4: otomatis membersihkan cache lama (cf:v3: milik *.workers.dev) di browser user
-const LS_PREFIX = "cf:v4:";
+const LS_PREFIX = "cf:v5:";
 const OLD_LS_PREFIX = "cf:";
 const MEM_MAX = 300;
 const COOLDOWN_MS = 60_000;
@@ -396,7 +396,7 @@ async function load(url, ttlSec, timeout, retries) {
     if (!isEmptyPayload(data)) {
       const now = Date.now();
       // Jika Worker baru mengirim STALE (sedang refresh di background), tahan maks 5 menit saja
-      const effectiveTtl = isStaleFromWorker ? Math.min(ttlSec, 300) : ttlSec;
+      const effectiveTtl = isStaleFromWorker ? Math.min(ttlSec, 60) : ttlSec;
       const entry = { data, ts: now, exp: now + effectiveTtl * 1000 };
       memSet(url, entry);
       lsWrite(url, entry);
@@ -446,3 +446,4 @@ export function clearUpstreamCache() {
     // abaikan
   }
 }
+
