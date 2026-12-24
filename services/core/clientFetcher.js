@@ -1,9 +1,13 @@
 ﻿"use client";
 
-import { getTTLSeconds, getMaxStaleSeconds } from "./ttl";
+import {
+  getTTLSeconds,
+  getResponseTTLSeconds,
+  getMaxStaleSeconds,
+} from "./ttl";
 
-// v4: otomatis membersihkan cache lama (cf:v3: milik *.workers.dev) di browser user
-const LS_PREFIX = "cf:v5:";
+// v6: otomatis membersihkan cache lama (cf:v4:, cf:v5:, dll) di browser user
+const LS_PREFIX = "cf:v6:";
 const OLD_LS_PREFIX = "cf:";
 const MEM_MAX = 300;
 const COOLDOWN_MS = 60_000;
@@ -295,7 +299,10 @@ function refundSlot(bucket, slotTs) {
 
 // ---------- request ----------
 
-async function request(url, bucket, timeout, retries, cacheMode = "default") {
+// cacheMode = "no-store" memastikan saat localStorage sudah expired, browser
+// (Zen/Firefox maupun Chrome) benar-benar tanya ke Cloudflare Worker, bukan
+// mengambil ulang snapshot lama dari HTTP disk cache lalu menyimpannya lagi ke LS.
+async function request(url, bucket, timeout, retries, cacheMode = "no-store") {
   let lastErr;
   for (let attempt = 0; attempt <= retries; attempt++) {
     const slotTs = await acquireSlot(bucket);
@@ -357,7 +364,7 @@ async function request(url, bucket, timeout, retries, cacheMode = "default") {
   throw lastErr;
 }
 
-async function load(url, ttlSec, timeout, retries) {
+async function load(url, explicitTtl, timeout, retries) {
   const bucket = bucketOf(url);
   try {
     const cooldownLeft = cooldownUntil[bucket] - Date.now();
@@ -395,11 +402,19 @@ async function load(url, ttlSec, timeout, retries) {
 
     if (!isEmptyPayload(data)) {
       const now = Date.now();
-      // Jika Worker baru mengirim STALE (sedang refresh di background), tahan maks 5 menit saja
-      const effectiveTtl = isStaleFromWorker ? Math.min(ttlSec, 60) : ttlSec;
-      const entry = { data, ts: now, exp: now + effectiveTtl * 1000 };
-      memSet(url, entry);
-      lsWrite(url, entry);
+      if (isStaleFromWorker) {
+        // Jangan tulis respons STALE ke localStorage; cukup tahan 20 detik di memory
+        // supaya saat reload berikutnya langsung dapat data segar hasil background refresh Worker
+        memSet(url, { data, ts: now, exp: now + 20_000 });
+      } else {
+        const ttlSec =
+          explicitTtl != null
+            ? explicitTtl
+            : getResponseTTLSeconds(url, data);
+        const entry = { data, ts: now, exp: now + ttlSec * 1000 };
+        memSet(url, entry);
+        lsWrite(url, entry);
+      }
     }
     return data;
   } catch (err) {
@@ -427,7 +442,7 @@ export function clientFetch(
 
   if (inflight.has(url)) return inflight.get(url);
 
-  const p = load(url, ttl ?? getTTLSeconds(url), timeout, retries);
+  const p = load(url, ttl ?? null, timeout, retries);
   inflight.set(url, p);
   p.finally(() => inflight.delete(url)).catch(() => {});
   return p;
@@ -446,4 +461,3 @@ export function clearUpstreamCache() {
     // abaikan
   }
 }
-

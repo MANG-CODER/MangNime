@@ -1,15 +1,21 @@
-﻿const HOUR = 3600;
+﻿const MINUTE = 60;
+const HOUR = 3600;
 const DAY = 24 * HOUR;
 const WIB_OFFSET_MS = 7 * HOUR * 1000;
 
-// 4 gelombang update WIB/hari (maks 4 hit/hari, tangkap rilis sore & malam)
+// 10 gelombang update WIB/hari (jeda 1,5–2 jam saat prime time, maks 10 hit/hari ke Narz)
 const LIVE_SLOTS_WIB = [
+  [1, 0],
   [4, 30],
-  [13, 0],
-  [19, 30],
+  [9, 0],
+  [12, 0],
+  [14, 30],
+  [16, 30],
+  [18, 30],
+  [20, 0],
+  [21, 30],
   [23, 0],
 ];
-const DAILY_SLOT_WIB = [[4, 30]];
 
 function secondsUntilNextCutoffWib(slots = LIVE_SLOTS_WIB) {
   const now = Date.now();
@@ -31,15 +37,15 @@ function secondsUntilNextCutoffWib(slots = LIVE_SLOTS_WIB) {
   return Math.max(60, Math.ceil((tomorrowUtc - now) / 1000));
 }
 
-// Durasi TTL dalam DETIK, "live_slots" (4x/hari WIB), atau "daily_cutoff" (04:30 WIB).
+// Durasi TTL dalam DETIK atau mode dinamis (sinkron dengan Cloudflare Worker v6).
 export const CACHE_TTL_SECONDS_MAP = {
-  // === ANIME LIVE (maks 4x/hari sesuai jam rilis simulcast WIB) ===
+  // === ANIME LIVE ===
   "/api/v1/anime/home": "live_slots",
   "/api/v1/anime/ongoing/": "live_slots",
-  "/api/v1/anime/detail/": "live_slots",
-  "/api/v1/anime/episode/": "daily_cutoff",
+  "/api/v1/anime/detail/": "anime_detail",
+  "/api/v1/anime/episode/": "anime_episode",
 
-  // === ANIME MUSIMAN / ARSIP (1 cour ~3 bulan -> maksimalkan cache) ===
+  // === ANIME MUSIMAN / ARSIP (maksimalkan cache sesuai siklus cour) ===
   "/api/v1/anime/search/": 3 * DAY,
   "/api/v1/anime/schedule": 7 * DAY,
   "/api/v1/anime/complete/": 7 * DAY,
@@ -72,6 +78,10 @@ export const CACHE_TTL_SECONDS_MAP = {
 
 // Batas maksimum umur data stale (hanya dipakai saat jaringan/upstream error).
 export const MAX_STALE_SECONDS_MAP = {
+  "/api/v1/anime/home": 12 * HOUR,
+  "/api/v1/anime/ongoing/": 12 * HOUR,
+  "/api/v1/anime/detail/": 12 * HOUR,
+  "/api/v1/anime/episode/": 24 * HOUR,
   "/api/v1/comic/chapters/": 12 * HOUR,
   "/api/v1/comic/comics/": 14 * HOUR,
   "/api/v1/comic/list": 14 * HOUR,
@@ -108,9 +118,34 @@ function matchMap(url, sortedKeys, map) {
 
 export function getTTLSeconds(url) {
   const val = matchMap(url, SORTED_TTL_KEYS, CACHE_TTL_SECONDS_MAP);
-  if (val === "live_slots") return secondsUntilNextCutoffWib(LIVE_SLOTS_WIB);
-  if (val === "daily_cutoff") return secondsUntilNextCutoffWib(DAILY_SLOT_WIB);
+  const untilSlot = secondsUntilNextCutoffWib(LIVE_SLOTS_WIB);
+  if (val === "live_slots") return untilSlot;
+  if (val === "anime_detail") return Math.min(untilSlot, 20 * MINUTE);
+  if (val === "anime_episode") return Math.min(untilSlot, 30 * MINUTE);
   return val;
+}
+
+// Smart TTL berbasis isi respons: anime Completed & episode lama otomatis di-cache 7 hari,
+// sementara anime Ongoing (maks 20m) & episode terbaru (maks 30m) tetap segar dan ikut reset slot.
+export function getResponseTTLSeconds(url, payload) {
+  const val = matchMap(url, SORTED_TTL_KEYS, CACHE_TTL_SECONDS_MAP);
+  const d = payload?.data;
+
+  if (val === "anime_detail" && d && typeof d === "object") {
+    const status = String(d.status || "").toLowerCase();
+    if (/complete|tamat|finished/.test(status)) return 7 * DAY;
+  }
+
+  if (val === "anime_episode" && d && typeof d === "object") {
+    const nextEp = d.next_episode;
+    const hasNextSlug =
+      typeof nextEp === "string"
+        ? nextEp.trim().length > 0
+        : Boolean(nextEp?.slug);
+    if (d.has_next_episode && hasNextSlug) return 7 * DAY;
+  }
+
+  return getTTLSeconds(url);
 }
 
 export function getMaxStaleSeconds(url) {
