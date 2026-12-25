@@ -1,19 +1,17 @@
-﻿"use client";
+"use client";
 
-import {
-  getTTLSeconds,
-  getResponseTTLSeconds,
-  getMaxStaleSeconds,
-} from "./ttl";
+import { getResponseTTLSeconds, getMaxStaleSeconds } from "./ttl";
 
-// v6: otomatis membersihkan cache lama (cf:v4:, cf:v5:, dll) di browser user
-const LS_PREFIX = "cf:v6:";
+// v8: otomatis membersihkan cache lama di browser user + Auto-Sync _ep instan
+const LS_PREFIX = "cf:v8:";
 const OLD_LS_PREFIX = "cf:";
 const MEM_MAX = 300;
 const COOLDOWN_MS = 60_000;
+const SYNC_COOLDOWN_MS = 3 * 60_000;
 
 const mem = new Map();
 const inflight = new Map();
+const syncAttempts = new Map(); // `${url}|${refreshQuery}` -> cooldown exp
 const cooldownUntil = { anime: 0, komik: 0 };
 
 function hasItems(v) {
@@ -286,7 +284,6 @@ async function acquireSlot(bucket) {
   }
 }
 
-// Refund 1 slot bila respons dilayani dari cache Worker (tidak membebani Narz)
 function refundSlot(bucket, slotTs) {
   if (!slotTs) return;
   const list = rlRead(bucket, Date.now());
@@ -299,9 +296,6 @@ function refundSlot(bucket, slotTs) {
 
 // ---------- request ----------
 
-// cacheMode = "no-store" memastikan saat localStorage sudah expired, browser
-// (Zen/Firefox maupun Chrome) benar-benar tanya ke Cloudflare Worker, bukan
-// mengambil ulang snapshot lama dari HTTP disk cache lalu menyimpannya lagi ke LS.
 async function request(url, bucket, timeout, retries, cacheMode = "no-store") {
   let lastErr;
   for (let attempt = 0; attempt <= retries; attempt++) {
@@ -364,7 +358,7 @@ async function request(url, bucket, timeout, retries, cacheMode = "no-store") {
   throw lastErr;
 }
 
-async function load(url, explicitTtl, timeout, retries) {
+async function load(url, explicitTtl, timeout, retries, networkUrl = url) {
   const bucket = bucketOf(url);
   try {
     const cooldownLeft = cooldownUntil[bucket] - Date.now();
@@ -377,13 +371,13 @@ async function load(url, explicitTtl, timeout, retries) {
       throw err;
     }
 
-    let result = await request(url, bucket, timeout, retries);
+    let result = await request(networkUrl, bucket, timeout, retries);
     let data = result.data;
     let isStaleFromWorker = result.isStale;
 
     if (isEmptyHome(data)) {
       try {
-        const fresh = await request(url, bucket, timeout, 0, "reload");
+        const fresh = await request(networkUrl, bucket, timeout, 0, "reload");
         if (!isEmptyHome(fresh.data)) {
           data = fresh.data;
           isStaleFromWorker = fresh.isStale;
@@ -403,8 +397,6 @@ async function load(url, explicitTtl, timeout, retries) {
     if (!isEmptyPayload(data)) {
       const now = Date.now();
       if (isStaleFromWorker) {
-        // Jangan tulis respons STALE ke localStorage; cukup tahan 20 detik di memory
-        // supaya saat reload berikutnya langsung dapat data segar hasil background refresh Worker
         memSet(url, { data, ts: now, exp: now + 20_000 });
       } else {
         const ttlSec =
@@ -432,17 +424,41 @@ async function load(url, explicitTtl, timeout, retries) {
 
 export function clientFetch(
   url,
-  { ttl, timeout = 12000, retries = 1, force = false } = {},
+  { ttl, timeout = 12000, retries = 1, force = false, isStale, refreshQuery } = {},
 ) {
   purgeOldCacheOnce();
+  const now = Date.now();
   const hit = force ? null : readEntry(url);
-  if (hit && hit.exp > Date.now() && !isEmptyPayload(hit.data)) {
+  const isEntryFresh = hit && hit.exp > now && !isEmptyPayload(hit.data);
+
+  // Jika cache lokal tertinggal dari nomor episode di Card -> langsung sync (0 detik),
+  // hanya dibatasi cooldown 3 menit per target episode yang sama agar tidak loop
+  const syncKey = `${url}|${refreshQuery || ""}`;
+  const syncBlockedUntil = syncAttempts.get(syncKey) || 0;
+  const needsSync =
+    Boolean(isStale) &&
+    isEntryFresh &&
+    isStale(hit.data) &&
+    now >= syncBlockedUntil;
+
+  if (isEntryFresh && !needsSync) {
     return Promise.resolve(hit.data);
+  }
+
+  if (needsSync) {
+    syncAttempts.set(syncKey, now + SYNC_COOLDOWN_MS);
+    if (syncAttempts.size > 300) {
+      syncAttempts.delete(syncAttempts.keys().next().value);
+    }
   }
 
   if (inflight.has(url)) return inflight.get(url);
 
-  const p = load(url, ttl ?? null, timeout, retries);
+  const networkUrl = refreshQuery
+    ? `${url}${url.includes("?") ? "&" : "?"}${refreshQuery}`
+    : url;
+
+  const p = load(url, ttl ?? null, timeout, retries, networkUrl);
   inflight.set(url, p);
   p.finally(() => inflight.delete(url)).catch(() => {});
   return p;
@@ -450,6 +466,7 @@ export function clientFetch(
 
 export function clearUpstreamCache() {
   mem.clear();
+  syncAttempts.clear();
   try {
     for (let i = localStorage.length - 1; i >= 0; i--) {
       const k = localStorage.key(i);
