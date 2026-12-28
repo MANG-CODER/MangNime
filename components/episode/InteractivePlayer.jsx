@@ -104,8 +104,18 @@ export default function InteractivePlayer({
     const rawCandidates = pickFallbackServers(sortedQualities, 8);
     if (rawCandidates.length === 0) return;
 
+    let preferredProvider = "";
+    try {
+      preferredProvider = sessionStorage.getItem("ms:pref_mirror") || "";
+    } catch {}
+
     const candidates = [...rawCandidates]
       .sort((a, b) => {
+        if (preferredProvider) {
+          const aPref = Number(Boolean(a.rawTitle?.includes(preferredProvider)));
+          const bPref = Number(Boolean(b.rawTitle?.includes(preferredProvider)));
+          if (aPref !== bPref) return bPref - aPref;
+        }
         const quirkyDiff =
           Number(isQuirkyMobileHost(a.title)) -
           Number(isQuirkyMobileHost(b.title));
@@ -126,6 +136,10 @@ export default function InteractivePlayer({
             setIframeSrc(url);
             setActiveServerId(c.serverId);
             setActiveServer(c.title);
+            try {
+              const key = String(c.rawTitle || "").trim();
+              if (key) sessionStorage.setItem("ms:pref_mirror", key);
+            } catch {}
 
             const ownerQual = sortedQualities.find((q) =>
               q.serverList.some((s) => s.serverId === c.serverId),
@@ -162,6 +176,13 @@ export default function InteractivePlayer({
         setIframeSrc(newUrl);
         setActiveServerId(serverId);
         setActiveServer(serverLabel);
+        try {
+          const key = String(serverLabel || "")
+            .toLowerCase()
+            .replace(/\s*\(.*?\)\s*/g, "")
+            .trim();
+          if (key) sessionStorage.setItem("ms:pref_mirror", key);
+        } catch {}
         if (qualTitle) setSelectedQualTitle(qualTitle);
       } else {
         setNotice(

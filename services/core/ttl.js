@@ -1,4 +1,4 @@
-﻿const MINUTE = 60;
+const MINUTE = 60;
 const HOUR = 3600;
 const DAY = 24 * HOUR;
 const WIB_OFFSET_MS = 7 * HOUR * 1000;
@@ -120,7 +120,7 @@ export function getTTLSeconds(url) {
   const val = matchMap(url, SORTED_TTL_KEYS, CACHE_TTL_SECONDS_MAP);
   const untilSlot = secondsUntilNextCutoffWib(LIVE_SLOTS_WIB);
   if (val === "live_slots") return untilSlot;
-  if (val === "anime_detail") return Math.min(untilSlot, 20 * MINUTE);
+  if (val === "anime_detail") return untilSlot;
   if (val === "anime_episode") return Math.min(untilSlot, 30 * MINUTE);
   return val;
 }

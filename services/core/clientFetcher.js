@@ -165,6 +165,16 @@ export function configureRateLimit(opts = {}) {
   notify();
 }
 
+function isMeteredUrl(url) {
+  try {
+    const pathname = new URL(url, "http://localhost").pathname;
+    // /anime/mirror di-resolve langsung Worker ke Otakudesu, tidak membebani Narz API
+    return pathname !== "/api/v1/anime/mirror";
+  } catch {
+    return true;
+  }
+}
+
 export function bucketOf(url) {
   try {
     const pathname = new URL(url, "http://localhost").pathname;
@@ -298,8 +308,9 @@ function refundSlot(bucket, slotTs) {
 
 async function request(url, bucket, timeout, retries, cacheMode = "no-store") {
   let lastErr;
+  const metered = isMeteredUrl(url);
   for (let attempt = 0; attempt <= retries; attempt++) {
-    const slotTs = await acquireSlot(bucket);
+    const slotTs = metered ? await acquireSlot(bucket) : null;
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeout);
     try {
@@ -331,7 +342,7 @@ async function request(url, bucket, timeout, retries, cacheMode = "no-store") {
             Number.isFinite(retrySec) && retrySec > 0
               ? retrySec * 1000
               : COOLDOWN_MS;
-          setCooldown(bucket, retryMs);
+          if (metered) setCooldown(bucket, retryMs);
           err.rateLimited = true;
           err.retryAfterMs = retryMs;
           err.bucket = bucket;
@@ -361,7 +372,7 @@ async function request(url, bucket, timeout, retries, cacheMode = "no-store") {
 async function load(url, explicitTtl, timeout, retries, networkUrl = url) {
   const bucket = bucketOf(url);
   try {
-    const cooldownLeft = cooldownUntil[bucket] - Date.now();
+    const cooldownLeft = isMeteredUrl(url) ? cooldownUntil[bucket] - Date.now() : 0;
     if (cooldownLeft > 0) {
       const err = new Error("Terlalu banyak request, coba lagi sebentar lagi");
       err.status = 429;
