@@ -18,7 +18,10 @@ const EMPTY_BUCKET = {
   clearInMs: 0,
   cooldownMs: 0,
 };
-const EMPTY = { anime: EMPTY_BUCKET, komik: EMPTY_BUCKET };
+const EMPTY = {
+  anime: { ...EMPTY_BUCKET, limit: 25, warnAt: 20 },
+  komik: EMPTY_BUCKET,
+};
 
 /**
  * Pemakaian jatah request browser ini, per endpoint (anime / komik).

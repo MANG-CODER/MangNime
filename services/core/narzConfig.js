@@ -7,3 +7,6 @@ export const NARZ_API_BASE = (
 export const NARZ_ANIME_BASE = `${NARZ_API_BASE}/api/v1/anime`;
 export const NARZ_COMIC_BASE = `${NARZ_API_BASE}/api/v1/comic`;
 export const NARZ_MOVIE_BASE = `${NARZ_API_BASE}/api/v1/movie`;
+
+export const ANIME_PROVIDER = "sanka"; // "sanka" | "narz"
+export const SANKA_ANIME_BASE = "https://www.sankavollerei.web.id/anime";

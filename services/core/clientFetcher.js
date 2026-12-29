@@ -3,7 +3,7 @@
 import { getResponseTTLSeconds, getMaxStaleSeconds } from "./ttl";
 
 // v8: otomatis membersihkan cache lama di browser user + Auto-Sync _ep instan
-const LS_PREFIX = "cf:v8:";
+const LS_PREFIX = "cf:v9:";
 const OLD_LS_PREFIX = "cf:";
 const MEM_MAX = 300;
 const COOLDOWN_MS = 60_000;
@@ -41,6 +41,7 @@ function isEmptyHome(res) {
 
 function isEmptyPayload(res) {
   if (!res || typeof res !== "object") return true;
+  if (res.status === "error" || res.ok === false) return true;
   const d = res.data;
   if (d == null) return false;
   if (Array.isArray(d)) return d.length === 0;
@@ -153,12 +154,31 @@ function memSet(url, entry) {
 
 // ---------- rate limiter fair-use per user (hanya menghitung cache MISS ke upstream) ----------
 
-const RL = { limit: 40, warnAt: 30, windowMs: 60_000, maxWaitMs: 15_000 };
+const RL = {
+  limit: 40,
+  warnAt: 30,
+  windowMs: 60_000,
+  maxWaitMs: 15_000,
+  buckets: {
+    anime: { limit: 25, warnAt: 20 },
+    komik: { limit: 40, warnAt: 30 },
+  },
+};
 const BUCKETS = ["anime", "komik"];
 const rlKey = (bucket) => `ms:rl:${bucket}`;
 const rlMem = { anime: [], komik: [] };
 const listeners = new Set();
 let storageHooked = false;
+
+function rlConfigFor(bucket) {
+  const override = RL.buckets?.[bucket] || {};
+  return {
+    limit: override.limit ?? RL.limit,
+    warnAt: override.warnAt ?? RL.warnAt,
+    windowMs: override.windowMs ?? RL.windowMs,
+    maxWaitMs: override.maxWaitMs ?? RL.maxWaitMs,
+  };
+}
 
 export function configureRateLimit(opts = {}) {
   Object.assign(RL, opts);
@@ -168,8 +188,11 @@ export function configureRateLimit(opts = {}) {
 function isMeteredUrl(url) {
   try {
     const pathname = new URL(url, "http://localhost").pathname;
-    // /anime/mirror di-resolve langsung Worker ke Otakudesu, tidak membebani Narz API
-    return pathname !== "/api/v1/anime/mirror";
+    // /anime/mirror & /anime/server/ tidak membebani Narz API
+    return (
+      pathname !== "/api/v1/anime/mirror" &&
+      !pathname.includes("/anime/server/")
+    );
   } catch {
     return true;
   }
@@ -210,6 +233,7 @@ export function subscribeRateLimit(fn) {
 }
 
 function rlRead(bucket, now) {
+  const { windowMs } = rlConfigFor(bucket);
   let list = rlMem[bucket];
   try {
     const raw = localStorage.getItem(rlKey(bucket));
@@ -219,7 +243,7 @@ function rlRead(bucket, now) {
     // pakai memory
   }
   return list.filter(
-    (t) => typeof t === "number" && t <= now + 1000 && now - t < RL.windowMs,
+    (t) => typeof t === "number" && t <= now + 1000 && now - t < windowMs,
   );
 }
 
@@ -245,23 +269,24 @@ export function getRateLimitUsage() {
   const now = Date.now();
   const out = {};
   for (const bucket of BUCKETS) {
+    const cfg = rlConfigFor(bucket);
     const list = rlRead(bucket, now);
     const oldest = list.length ? Math.min(...list) : null;
     const newest = list.length ? Math.max(...list) : null;
     const sorted = [...list].sort((a, b) => a - b);
-    const warn = list.length >= RL.warnAt;
+    const warn = list.length >= cfg.warnAt;
     out[bucket] = {
       used: list.length,
-      limit: RL.limit,
-      windowMs: RL.windowMs,
-      limited: list.length >= RL.limit,
-      warnAt: RL.warnAt,
+      limit: cfg.limit,
+      windowMs: cfg.windowMs,
+      limited: list.length >= cfg.limit,
+      warnAt: cfg.warnAt,
       warn,
       calmInMs: warn
-        ? Math.max(0, sorted[list.length - RL.warnAt] + RL.windowMs - now)
+        ? Math.max(0, sorted[list.length - cfg.warnAt] + cfg.windowMs - now)
         : 0,
-      nextSlotMs: oldest == null ? 0 : Math.max(0, oldest + RL.windowMs - now),
-      clearInMs: newest == null ? 0 : Math.max(0, newest + RL.windowMs - now),
+      nextSlotMs: oldest == null ? 0 : Math.max(0, oldest + cfg.windowMs - now),
+      clearInMs: newest == null ? 0 : Math.max(0, newest + cfg.windowMs - now),
       cooldownMs: Math.max(0, cooldownUntil[bucket] - now),
     };
   }
@@ -271,17 +296,18 @@ export function getRateLimitUsage() {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function acquireSlot(bucket) {
+  const cfg = rlConfigFor(bucket);
   const startedAt = Date.now();
   for (;;) {
     const now = Date.now();
     const list = rlRead(bucket, now);
-    if (list.length < RL.limit) {
+    if (list.length < cfg.limit) {
       list.push(now);
       rlWrite(bucket, list);
       return now;
     }
-    const wait = Math.min(...list) + RL.windowMs - now + 50;
-    if (now - startedAt + wait > RL.maxWaitMs) {
+    const wait = Math.min(...list) + cfg.windowMs - now + 50;
+    if (now - startedAt + wait > cfg.maxWaitMs) {
       const err = new Error("Batas request tercapai, coba lagi sebentar lagi");
       err.status = 429;
       err.rateLimited = true;

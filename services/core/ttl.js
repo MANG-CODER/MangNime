@@ -39,11 +39,15 @@ function secondsUntilNextCutoffWib(slots = LIVE_SLOTS_WIB) {
 
 // Durasi TTL dalam DETIK atau mode dinamis (sinkron dengan Cloudflare Worker v6).
 export const CACHE_TTL_SECONDS_MAP = {
-  // === ANIME LIVE ===
+  // === ANIME LIVE (Narz & Sanka) ===
   "/api/v1/anime/home": "live_slots",
   "/api/v1/anime/ongoing/": "live_slots",
   "/api/v1/anime/detail/": "anime_detail",
   "/api/v1/anime/episode/": "anime_episode",
+  "/anime/home": "live_slots",
+  "/anime/ongoing-anime": "live_slots",
+  "/anime/anime/": "anime_detail",
+  "/anime/episode/": "anime_episode",
 
   // === ANIME MUSIMAN / ARSIP (maksimalkan cache sesuai siklus cour) ===
   "/api/v1/anime/search/": 3 * DAY,
@@ -55,6 +59,14 @@ export const CACHE_TTL_SECONDS_MAP = {
   "/api/v1/anime/batch/": 14 * DAY,
   "/api/v1/anime/movie/": 14 * DAY,
   "/api/v1/anime/mirror": 14 * DAY,
+  "/anime/search/": 3 * DAY,
+  "/anime/schedule": 7 * DAY,
+  "/anime/complete-anime": 7 * DAY,
+  "/anime/genre/": 7 * DAY,
+  "/anime/unlimited": 7 * DAY,
+  "/anime/genre": 14 * DAY,
+  "/anime/batch/": 14 * DAY,
+  "/anime/server/": 14 * DAY,
 
   // === KOMIK (dibatasi expiry signed image proxy 24 jam milik Narz) ===
   "/api/v1/comic/genres": 14 * DAY,
@@ -82,6 +94,18 @@ export const MAX_STALE_SECONDS_MAP = {
   "/api/v1/anime/ongoing/": 12 * HOUR,
   "/api/v1/anime/detail/": 12 * HOUR,
   "/api/v1/anime/episode/": 24 * HOUR,
+  "/anime/home": 12 * HOUR,
+  "/anime/ongoing-anime": 12 * HOUR,
+  "/anime/anime/": 12 * HOUR,
+  "/anime/episode/": 24 * HOUR,
+  "/anime/complete-anime": 7 * DAY,
+  "/anime/schedule": 7 * DAY,
+  "/anime/genre/": 7 * DAY,
+  "/anime/unlimited": 7 * DAY,
+  "/anime/search/": 7 * DAY,
+  "/anime/genre": 30 * DAY,
+  "/anime/batch/": 30 * DAY,
+  "/anime/server/": 30 * DAY,
   "/api/v1/comic/chapters/": 12 * HOUR,
   "/api/v1/comic/comics/": 14 * HOUR,
   "/api/v1/comic/list": 14 * HOUR,
@@ -137,12 +161,13 @@ export function getResponseTTLSeconds(url, payload) {
   }
 
   if (val === "anime_episode" && d && typeof d === "object") {
-    const nextEp = d.next_episode;
+    const nextEp = d.nextEpisode ?? d.next_episode;
+    const hasNext = d.hasNextEpisode ?? d.has_next_episode;
     const hasNextSlug =
       typeof nextEp === "string"
         ? nextEp.trim().length > 0
-        : Boolean(nextEp?.slug);
-    if (d.has_next_episode && hasNextSlug) return 7 * DAY;
+        : Boolean(nextEp?.slug || nextEp?.episodeId);
+    if (hasNext && hasNextSlug) return 7 * DAY;
   }
 
   return getTTLSeconds(url);
