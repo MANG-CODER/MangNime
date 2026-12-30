@@ -1,9 +1,9 @@
-"use client";
+﻿"use client";
 
 import { getResponseTTLSeconds, getMaxStaleSeconds } from "./ttl";
 
 // v8: otomatis membersihkan cache lama di browser user + Auto-Sync _ep instan
-const LS_PREFIX = "cf:v9:";
+const LS_PREFIX = "cf:v10:";
 const OLD_LS_PREFIX = "cf:";
 const MEM_MAX = 300;
 const COOLDOWN_MS = 60_000;
