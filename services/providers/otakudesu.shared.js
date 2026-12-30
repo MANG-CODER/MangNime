@@ -1,40 +1,124 @@
-// Provider Anime (saklar "sanka" direct fetch | "narz" via Cloudflare Worker).
+// Provider Anime ("auto": Narz utama + auto-failover Sanka | "narz" | "sanka").
 import {
   ANIME_PROVIDER,
   NARZ_ANIME_BASE,
   SANKA_ANIME_BASE,
 } from "../core/narzConfig";
 
-const IS_SANKA = ANIME_PROVIDER === "sanka";
-const ANIME_BASE = IS_SANKA ? SANKA_ANIME_BASE : NARZ_ANIME_BASE;
+const NARZ_ENDPOINTS = {
+  HOME: "/home",
+  ONGOING: "/ongoing/",
+  COMPLETE: "/complete/",
+  SEARCH: "/search/",
+  DETAIL: "/detail/",
+  BATCH: "/batch/",
+  GENRES: "/genres",
+  SCHEDULE: "/schedule",
+  EPISODE: "/episode/",
+  MOVIE: "/movie/",
+  MIRROR: "/mirror",
+};
 
-export const OTAKUDESU_ENDPOINTS = IS_SANKA
-  ? {
-      HOME: "/home",
-      ONGOING: "/ongoing-anime",
-      COMPLETE: "/complete-anime",
-      SEARCH: "/search/",
-      DETAIL: "/anime/",
-      BATCH: "/batch/",
-      GENRES: "/genre",
-      SCHEDULE: "/schedule",
-      EPISODE: "/episode/",
-      MOVIE: "/movie/",
-      SERVER: "/server/",
+const SANKA_ENDPOINTS = {
+  HOME: "/home",
+  ONGOING: "/ongoing-anime",
+  COMPLETE: "/complete-anime",
+  SEARCH: "/search/",
+  DETAIL: "/anime/",
+  BATCH: "/batch/",
+  GENRES: "/genre",
+  SCHEDULE: "/schedule",
+  EPISODE: "/episode/",
+  SERVER: "/server/",
+};
+
+export const OTAKUDESU_ENDPOINTS =
+  ANIME_PROVIDER === "sanka" ? SANKA_ENDPOINTS : NARZ_ENDPOINTS;
+
+// ---------- Auto-Failover & Circuit Breaker (5 menit di browser) ----------
+
+const NARZ_DOWN_UNTIL_KEY = "ms:narz_anime_down_until";
+const NARZ_COOLDOWN_MS = 5 * 60_000;
+let narzDownUntilMem = 0;
+
+function getNarzDownUntil() {
+  if (typeof window === "undefined") return 0;
+  if (narzDownUntilMem > 0) return narzDownUntilMem;
+  try {
+    const raw = window.sessionStorage.getItem(NARZ_DOWN_UNTIL_KEY);
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  } catch {
+    // fallback ke variabel modul
+    return narzDownUntilMem;
+  }
+}
+
+function isNarzInCooldown() {
+  if (typeof window === "undefined") return false;
+  return Date.now() < getNarzDownUntil();
+}
+
+function markNarzDown(durationMs = NARZ_COOLDOWN_MS) {
+  if (typeof window === "undefined") return;
+  const until = Date.now() + durationMs;
+  try {
+    window.sessionStorage.setItem(NARZ_DOWN_UNTIL_KEY, String(until));
+    narzDownUntilMem = 0;
+  } catch {
+    // cukup pakai variabel modul
+    narzDownUntilMem = Math.max(narzDownUntilMem, until);
+  }
+}
+
+function clearNarzDown() {
+  if (typeof window === "undefined") return;
+  narzDownUntilMem = 0;
+  try {
+    if (window.sessionStorage.getItem(NARZ_DOWN_UNTIL_KEY) != null) {
+      window.sessionStorage.removeItem(NARZ_DOWN_UNTIL_KEY);
     }
-  : {
-      HOME: "/home",
-      ONGOING: "/ongoing/",
-      COMPLETE: "/complete/",
-      SEARCH: "/search/",
-      DETAIL: "/detail/",
-      BATCH: "/batch/",
-      GENRES: "/genres",
-      SCHEDULE: "/schedule",
-      EPISODE: "/episode/",
-      MOVIE: "/movie/",
-      MIRROR: "/mirror",
-    };
+  } catch {
+    // abaikan
+  }
+}
+
+export function shouldFallbackToSanka(err) {
+  if (!err) return false;
+  if (err?.status === 404 || err?.status === 429 || err?.rateLimited) {
+    return false;
+  }
+  return (
+    err?.status >= 500 ||
+    err?.status === 403 ||
+    Boolean(err?.emptyUpstream) ||
+    err?.name === "AbortError" ||
+    !err?.status
+  );
+}
+
+async function runWithAnimeFailover(narzTask, sankaTask, { isEmpty } = {}) {
+  if (ANIME_PROVIDER === "sanka") return sankaTask();
+  if (ANIME_PROVIDER === "narz") return narzTask();
+
+  if (isNarzInCooldown()) return sankaTask();
+
+  try {
+    const result = await narzTask();
+    if (isEmpty && isEmpty(result)) {
+      markNarzDown();
+      return sankaTask();
+    }
+    clearNarzDown();
+    return result;
+  } catch (err) {
+    if (shouldFallbackToSanka(err)) {
+      markNarzDown();
+      return sankaTask();
+    }
+    throw err;
+  }
+}
 
 function cleanSlug(val) {
   if (!val || typeof val !== "string") return "";
@@ -524,10 +608,7 @@ export function createOtakudesuProvider(fetchJson, { strict = false } = {}) {
     },
 
     getHome: async () => {
-      try {
-        const res = await fetchJson(
-          `${ANIME_BASE}${OTAKUDESU_ENDPOINTS.HOME}`,
-        );
+      const parseHome = (res) => {
         const d = res?.data || {};
         return {
           ongoing: OtakudesuProvider.normalizeList(
@@ -539,6 +620,23 @@ export function createOtakudesuProvider(fetchJson, { strict = false } = {}) {
             "Completed",
           ),
         };
+      };
+
+      try {
+        return await runWithAnimeFailover(
+          async () =>
+            parseHome(
+              await fetchJson(`${NARZ_ANIME_BASE}${NARZ_ENDPOINTS.HOME}`),
+            ),
+          async () =>
+            parseHome(
+              await fetchJson(`${SANKA_ANIME_BASE}${SANKA_ENDPOINTS.HOME}`),
+            ),
+          {
+            isEmpty: (r) =>
+              !r || (r.ongoing.length === 0 && r.completed.length === 0),
+          },
+        );
       } catch (err) {
         if (strict) throw err;
         return { ongoing: [], completed: [] };
@@ -546,11 +644,7 @@ export function createOtakudesuProvider(fetchJson, { strict = false } = {}) {
     },
 
     getOngoing: async (page = 1) => {
-      try {
-        const endpoint = IS_SANKA
-          ? `${OTAKUDESU_ENDPOINTS.ONGOING}?page=${page}`
-          : `${OTAKUDESU_ENDPOINTS.ONGOING}${page}`;
-        const res = await fetchJson(`${ANIME_BASE}${endpoint}`);
+      const parseOngoing = (res) => {
         const d = res?.data || {};
         const list =
           d.ongoingAnimeData || d.animeList || (Array.isArray(d) ? d : []);
@@ -560,6 +654,27 @@ export function createOtakudesuProvider(fetchJson, { strict = false } = {}) {
             d.paginationData || d.pagination || res?.pagination,
           ),
         };
+      };
+
+      try {
+        return await runWithAnimeFailover(
+          async () =>
+            parseOngoing(
+              await fetchJson(
+                `${NARZ_ANIME_BASE}${NARZ_ENDPOINTS.ONGOING}${page}`,
+              ),
+            ),
+          async () =>
+            parseOngoing(
+              await fetchJson(
+                `${SANKA_ANIME_BASE}${SANKA_ENDPOINTS.ONGOING}?page=${page}`,
+              ),
+            ),
+          {
+            isEmpty:
+              Number(page) <= 1 ? (r) => !r || r.data.length === 0 : undefined,
+          },
+        );
       } catch (err) {
         if (strict) throw err;
         return { data: [], pagination: null };
@@ -567,11 +682,7 @@ export function createOtakudesuProvider(fetchJson, { strict = false } = {}) {
     },
 
     getCompleted: async (page = 1) => {
-      try {
-        const endpoint = IS_SANKA
-          ? `${OTAKUDESU_ENDPOINTS.COMPLETE}?page=${page}`
-          : `${OTAKUDESU_ENDPOINTS.COMPLETE}${page}`;
-        const res = await fetchJson(`${ANIME_BASE}${endpoint}`);
+      const parseCompleted = (res) => {
         const d = res?.data || {};
         const list =
           d.completeAnimeData || d.animeList || (Array.isArray(d) ? d : []);
@@ -581,6 +692,27 @@ export function createOtakudesuProvider(fetchJson, { strict = false } = {}) {
             d.paginationData || d.pagination || res?.pagination,
           ),
         };
+      };
+
+      try {
+        return await runWithAnimeFailover(
+          async () =>
+            parseCompleted(
+              await fetchJson(
+                `${NARZ_ANIME_BASE}${NARZ_ENDPOINTS.COMPLETE}${page}`,
+              ),
+            ),
+          async () =>
+            parseCompleted(
+              await fetchJson(
+                `${SANKA_ANIME_BASE}${SANKA_ENDPOINTS.COMPLETE}?page=${page}`,
+              ),
+            ),
+          {
+            isEmpty:
+              Number(page) <= 1 ? (r) => !r || r.data.length === 0 : undefined,
+          },
+        );
       } catch (err) {
         if (strict) throw err;
         return { data: [], pagination: null };
@@ -591,11 +723,26 @@ export function createOtakudesuProvider(fetchJson, { strict = false } = {}) {
       try {
         const cleanQuery = (query || "").trim().toLowerCase();
         if (!cleanQuery) return [];
-        const res = await fetchJson(
-          `${ANIME_BASE}${OTAKUDESU_ENDPOINTS.SEARCH}${encodeURIComponent(cleanQuery)}`,
+        const encoded = encodeURIComponent(cleanQuery);
+        const parseSearch = (res) => {
+          const data = res?.data?.animeList || res?.data || [];
+          return OtakudesuProvider.normalizeList(data);
+        };
+
+        return await runWithAnimeFailover(
+          async () =>
+            parseSearch(
+              await fetchJson(
+                `${NARZ_ANIME_BASE}${NARZ_ENDPOINTS.SEARCH}${encoded}`,
+              ),
+            ),
+          async () =>
+            parseSearch(
+              await fetchJson(
+                `${SANKA_ANIME_BASE}${SANKA_ENDPOINTS.SEARCH}${encoded}`,
+              ),
+            ),
         );
-        const data = res?.data?.animeList || res?.data || [];
-        return OtakudesuProvider.normalizeList(data);
       } catch (err) {
         if (strict) throw err;
         return [];
@@ -606,19 +753,32 @@ export function createOtakudesuProvider(fetchJson, { strict = false } = {}) {
       if (!slug) return null;
       try {
         const clean = cleanSlug(slug);
+        const encoded = encodeURIComponent(slug);
         const knownEp = getKnownEpisode(clean);
-        const detailOpts =
+        const isStale =
           knownEp > 0
-            ? {
-                ...(IS_SANKA ? {} : { refreshQuery: `_ep=${knownEp}` }),
-                isStale: (payload) => getDetailMaxEpisode(payload) < knownEp,
-              }
+            ? (payload) => getDetailMaxEpisode(payload) < knownEp
             : undefined;
-        const res = await fetchJson(
-          `${ANIME_BASE}${OTAKUDESU_ENDPOINTS.DETAIL}${encodeURIComponent(slug)}`,
-          detailOpts,
+        const narzOpts =
+          knownEp > 0 ? { refreshQuery: `_ep=${knownEp}`, isStale } : undefined;
+        const sankaOpts = knownEp > 0 ? { isStale } : undefined;
+
+        return await runWithAnimeFailover(
+          async () => {
+            const res = await fetchJson(
+              `${NARZ_ANIME_BASE}${NARZ_ENDPOINTS.DETAIL}${encoded}`,
+              narzOpts,
+            );
+            return OtakudesuProvider.normalizeDetail(res?.data, slug);
+          },
+          async () => {
+            const res = await fetchJson(
+              `${SANKA_ANIME_BASE}${SANKA_ENDPOINTS.DETAIL}${encoded}`,
+              sankaOpts,
+            );
+            return OtakudesuProvider.normalizeDetail(res?.data, slug);
+          },
         );
-        return OtakudesuProvider.normalizeDetail(res?.data, slug);
       } catch (err) {
         if (strict) throw err;
         return null;
@@ -627,10 +787,8 @@ export function createOtakudesuProvider(fetchJson, { strict = false } = {}) {
 
     getEpisode: async (slug) => {
       if (!slug) return null;
-      try {
-        const res = await fetchJson(
-          `${ANIME_BASE}${OTAKUDESU_ENDPOINTS.EPISODE}${encodeURIComponent(slug)}`,
-        );
+      const encoded = encodeURIComponent(slug);
+      const parseEpisode = (res) => {
         const raw = res?.data;
         if (!raw) return null;
 
@@ -650,12 +808,27 @@ export function createOtakudesuProvider(fetchJson, { strict = false } = {}) {
             ? raw.server.qualities.map((q) => ({
                 ...q,
                 serverList: Array.isArray(q.serverList)
-                  ? q.serverList.map((s) => ({
-                      ...s,
-                      label:
-                        s.label ||
-                        `${s.title || "Server"} (${q.title || "HD"})`,
-                    }))
+                  ? q.serverList.map((s) => {
+                      const rawId =
+                        typeof s.serverId === "string"
+                          ? s.serverId.trim()
+                          : s.serverId != null
+                            ? String(s.serverId).trim()
+                            : "";
+                      const serverId =
+                        !rawId ||
+                        rawId.startsWith("http") ||
+                        rawId.startsWith("sanka:")
+                          ? rawId
+                          : `sanka:${rawId}`;
+                      return {
+                        ...s,
+                        serverId,
+                        label:
+                          s.label ||
+                          `${s.title || "Server"} (${q.title || "HD"})`,
+                      };
+                    })
                   : [],
               }))
             : normalizeMirrorQualities(raw.mirrors, raw.anime?.otakudesu_url);
@@ -681,6 +854,23 @@ export function createOtakudesuProvider(fetchJson, { strict = false } = {}) {
               : [],
           },
         };
+      };
+
+      try {
+        return await runWithAnimeFailover(
+          async () =>
+            parseEpisode(
+              await fetchJson(
+                `${NARZ_ANIME_BASE}${NARZ_ENDPOINTS.EPISODE}${encoded}`,
+              ),
+            ),
+          async () =>
+            parseEpisode(
+              await fetchJson(
+                `${SANKA_ANIME_BASE}${SANKA_ENDPOINTS.EPISODE}${encoded}`,
+              ),
+            ),
+        );
       } catch (err) {
         if (strict) throw err;
         return null;
@@ -691,7 +881,7 @@ export function createOtakudesuProvider(fetchJson, { strict = false } = {}) {
       if (!slug) return null;
       try {
         const res = await fetchJson(
-          `${NARZ_ANIME_BASE}${OTAKUDESU_ENDPOINTS.MOVIE}${encodeURIComponent(slug)}`,
+          `${NARZ_ANIME_BASE}${NARZ_ENDPOINTS.MOVIE}${encodeURIComponent(slug)}`,
         );
         const raw = res?.data;
         if (!raw) return null;
@@ -722,15 +912,28 @@ export function createOtakudesuProvider(fetchJson, { strict = false } = {}) {
     },
 
     getSchedule: async () => {
-      try {
-        const res = await fetchJson(
-          `${ANIME_BASE}${OTAKUDESU_ENDPOINTS.SCHEDULE}`,
-        );
+      const parseSchedule = (res) => {
         const days = Array.isArray(res?.data) ? res.data : [];
         return days.map((entry) => ({
           day: entry.day,
           anime_list: OtakudesuProvider.normalizeList(entry.anime_list || []),
         }));
+      };
+
+      try {
+        return await runWithAnimeFailover(
+          async () =>
+            parseSchedule(
+              await fetchJson(`${NARZ_ANIME_BASE}${NARZ_ENDPOINTS.SCHEDULE}`),
+            ),
+          async () =>
+            parseSchedule(
+              await fetchJson(`${SANKA_ANIME_BASE}${SANKA_ENDPOINTS.SCHEDULE}`),
+            ),
+          {
+            isEmpty: (r) => !Array.isArray(r) || r.length === 0,
+          },
+        );
       } catch (err) {
         if (strict) throw err;
         return [];
@@ -738,11 +941,23 @@ export function createOtakudesuProvider(fetchJson, { strict = false } = {}) {
     },
 
     getGenres: async () => {
+      const parseGenres = (res) =>
+        normalizeGenres(res?.data?.genreList || res?.data || []);
+
       try {
-        const res = await fetchJson(
-          `${ANIME_BASE}${OTAKUDESU_ENDPOINTS.GENRES}`,
+        return await runWithAnimeFailover(
+          async () =>
+            parseGenres(
+              await fetchJson(`${NARZ_ANIME_BASE}${NARZ_ENDPOINTS.GENRES}`),
+            ),
+          async () =>
+            parseGenres(
+              await fetchJson(`${SANKA_ANIME_BASE}${SANKA_ENDPOINTS.GENRES}`),
+            ),
+          {
+            isEmpty: (r) => !Array.isArray(r) || r.length === 0,
+          },
         );
-        return normalizeGenres(res?.data?.genreList || res?.data || []);
       } catch (err) {
         if (strict) throw err;
         return [];
@@ -750,14 +965,8 @@ export function createOtakudesuProvider(fetchJson, { strict = false } = {}) {
     },
 
     getAnimeByGenre: async (slug, page = 1) => {
-      try {
-        const endpoint = IS_SANKA
-          ? `${OTAKUDESU_ENDPOINTS.GENRES}/${encodeURIComponent(slug)}?page=${page}`
-          : page > 1
-            ? `${OTAKUDESU_ENDPOINTS.GENRES}/${encodeURIComponent(slug)}?page=${page}`
-            : `${OTAKUDESU_ENDPOINTS.GENRES}/${encodeURIComponent(slug)}`;
-
-        const res = await fetchJson(`${ANIME_BASE}${endpoint}`);
+      const encoded = encodeURIComponent(slug);
+      const parseGenreAnime = (res) => {
         const d = res?.data || {};
         const list =
           d.anime ||
@@ -771,6 +980,29 @@ export function createOtakudesuProvider(fetchJson, { strict = false } = {}) {
             d.paginationData || d.pagination || res?.pagination,
           ),
         };
+      };
+
+      try {
+        const narzEndpoint =
+          page > 1
+            ? `${NARZ_ENDPOINTS.GENRES}/${encoded}?page=${page}`
+            : `${NARZ_ENDPOINTS.GENRES}/${encoded}`;
+        const sankaEndpoint = `${SANKA_ENDPOINTS.GENRES}/${encoded}?page=${page}`;
+
+        return await runWithAnimeFailover(
+          async () =>
+            parseGenreAnime(
+              await fetchJson(`${NARZ_ANIME_BASE}${narzEndpoint}`),
+            ),
+          async () =>
+            parseGenreAnime(
+              await fetchJson(`${SANKA_ANIME_BASE}${sankaEndpoint}`),
+            ),
+          {
+            isEmpty:
+              Number(page) <= 1 ? (r) => !r || r.data.length === 0 : undefined,
+          },
+        );
       } catch (err) {
         if (strict) throw err;
         return { data: [], pagination: null };
@@ -779,11 +1011,22 @@ export function createOtakudesuProvider(fetchJson, { strict = false } = {}) {
 
     getBatch: async (slug) => {
       if (!slug) return null;
+      const encoded = encodeURIComponent(slug);
       try {
-        const res = await fetchJson(
-          `${ANIME_BASE}${OTAKUDESU_ENDPOINTS.BATCH}${encodeURIComponent(slug)}`,
+        return await runWithAnimeFailover(
+          async () => {
+            const res = await fetchJson(
+              `${NARZ_ANIME_BASE}${NARZ_ENDPOINTS.BATCH}${encoded}`,
+            );
+            return normalizeBatch(res?.data, slug);
+          },
+          async () => {
+            const res = await fetchJson(
+              `${SANKA_ANIME_BASE}${SANKA_ENDPOINTS.BATCH}${encoded}`,
+            );
+            return normalizeBatch(res?.data, slug);
+          },
         );
-        return normalizeBatch(res?.data, slug);
       } catch (err) {
         if (strict) throw err;
         return null;
@@ -792,13 +1035,16 @@ export function createOtakudesuProvider(fetchJson, { strict = false } = {}) {
 
     getServerUrl: async (serverId) => {
       if (!serverId) return null;
-      const raw = String(serverId);
+      const raw = String(serverId).trim();
+      if (!raw) return null;
       if (raw.startsWith("http")) return raw;
 
       try {
-        if (IS_SANKA) {
+        if (raw.startsWith("sanka:")) {
+          const id = raw.slice("sanka:".length).trim();
+          if (!id) return null;
           const res = await fetchJson(
-            `${ANIME_BASE}${OTAKUDESU_ENDPOINTS.SERVER}${encodeURIComponent(raw)}`,
+            `${SANKA_ANIME_BASE}${SANKA_ENDPOINTS.SERVER}${encodeURIComponent(id)}`,
           );
           const url = res?.data?.url || res?.url || null;
           return typeof url === "string" ? url : null;
@@ -809,7 +1055,7 @@ export function createOtakudesuProvider(fetchJson, { strict = false } = {}) {
           : ["otakudesu.show", raw];
 
         const res = await fetchJson(
-          `${NARZ_ANIME_BASE}${OTAKUDESU_ENDPOINTS.MIRROR}?content=${encodeURIComponent(content)}&host=${encodeURIComponent(host)}`,
+          `${NARZ_ANIME_BASE}${NARZ_ENDPOINTS.MIRROR}?content=${encodeURIComponent(content)}&host=${encodeURIComponent(host)}`,
         );
         const url = res?.data?.url || res?.url || null;
         return typeof url === "string" ? url : null;
